@@ -75,9 +75,10 @@ def test_registers_json_is_clean(device):
 
 
 def test_known_issues_well_formed(device):
-    manifest_path, _, data = device
+    manifest_path, manifest, data = device
     issues = load_issues(manifest_path)
-    assert not problems(issues)
+    # TI's feedback form rules apply only to TI documents.
+    assert not problems(issues, ti_form=manifest.get("document_format", "ti") == "ti")
     # A register is named by its offset, a data object by its table number.
     locations = {(r.get("offset") or r.get("table", "")).upper() for r in data["registers"]}
     doc = (data.get("document") or {}).get("id")
@@ -174,12 +175,12 @@ def test_evidence_found_in_pdf(device):
     from document_issues import locate
     from fetch_document import find_local
 
-    manifest_path = device[0]
+    manifest_path, manifest, _ = device
     issues = [i for i in load_issues(manifest_path) if i.get("evidence")]
     docs = manifest_path.parent / "docs"
     checked = 0
     for doc_id in {i["document"] for i in issues}:
-        pdf_path = find_local(docs, doc_id) if docs.is_dir() else None
+        pdf_path = find_local(docs, doc_id, manifest) if docs.is_dir() else None
         if not pdf_path:
             continue
         with pdfplumber.open(pdf_path) as pdf:

@@ -33,6 +33,17 @@ With --pdf, also extracts the document's text layer (extract_registers.py) and c
   field         bit ranges, names, access types, resets and enumerations match, per field
   description   register and field prose match after normalization (warnings only)
 
+For a specification manifest with "document_format": "usbif", --pdf extracts
+the manifest's tables with usbif_tables.py instead and checks:
+  summary       every manifest table is in the JSON once and was found in the PDF
+  register      name, aliases, width and source page match, per data object
+  field         bit ranges, names, static, byte_field, value keys, value
+                contexts, and sub-fields (bit ranges, names, value keys) match
+  description   object, field, sub-field and value prose match after
+                normalization (warnings only)
+The leaked-text check also looks for a USB-IF table title or header row in a
+data object's text.
+
 Usage:
   uv run --group tools tools/validate_registers.py devices/tps25751/device.json \\
       --pdf "devices/tps25751/docs/TPS25751 Technical Reference Manual - March 2024.pdf"
@@ -57,6 +68,7 @@ import jsonschema
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from document_issues import load_issues, matches, problems  # noqa: E402
+from table_numbers import TABLE_NUMBER, table_sort_key  # noqa: E402
 # extract_registers (and pdfplumber) load only when a PDF is compared, so the
 # offline checks need nothing beyond jsonschema.
 
@@ -64,6 +76,15 @@ ACCESS_TYPES = {"R", "W", "R/W", "RC", "R/WC", "W1C", "R/W1C", "W1S", "R/W1S", "
 LEAK_RE = re.compile(
     r"Table\s+\d+-\d+\.|Figure\s+\d+-\d+\.|Register Field Descriptions|\(continued\)"
     r"|Return to the Summary Table|Submit Document Feedback|Copyright ©|www\.ti\.com")
+# Template text of a USB-IF specification table (usbif_tables.py) leaked into a
+# data object's text: a table title ("Table 6.34. ID Header VDO") at the start
+# of the text or followed by the header row, or the header row itself ("Bit(s)
+# Field Name Static Description"). A cross-reference that ends a sentence ("as
+# defined in Table 6.57. The ...") is not a leak. Checked for data objects only.
+USBIF_LEAK_RE = re.compile(
+    rf"^\s*Table\s+{TABLE_NUMBER}\.(?=\s)"
+    rf"|\bTable\s+{TABLE_NUMBER}\.\s[^.]{{0,120}}?\b(?:Bit|Byte)\(s\)\s+Field\s+Name\b"
+    r"|\b(?:Bit|Byte)\(s\)\s+Field\s+Name\b|\bField\s+Name\s+Static\??\s+Description\b")
 ENUM_TAIL_RE = re.compile(r"\s(?:[0-9A-Fa-f]+h|[01]+b)\s*=\s.*$")
 DESC_MIN_RATIO = 0.90
 
@@ -183,8 +204,8 @@ def spec_value_problem(key: str, n: int) -> str | None:
 
 
 def check_text(text: str | None, what: str, where: str, report: Report) -> None:
-    """Warn about template text leaked into, or a line break inside, one description or value."""
-    m = LEAK_RE.search(text or "")
+    """Warn about template text leaked into, or a line break inside, one data object description or value."""
+    m = LEAK_RE.search(text or "") or USBIF_LEAK_RE.search(text or "")
     if m:
         report.warn("leaked-text", where, f"{what} contains template text {m.group(0)!r}")
     if "\n" in (text or ""):
@@ -361,6 +382,8 @@ def check_structure(data: dict, report: Report) -> None:
             report.error("coverage", label, f"bits not covered by any field: {_ranges(gaps)}")
 
         m = LEAK_RE.search(reg.get("description", "") or "")
+        if not m and is_object:
+            m = USBIF_LEAK_RE.search(reg.get("description", "") or "")
         if m:
             report.warn("leaked-text", label, f"description contains template text {m.group(0)!r}")
         if "\n" in (reg.get("description", "") or ""):
@@ -395,7 +418,7 @@ def _ranges(nums: list[int]) -> str:
 
 # ---- comparison against the PDF ---------------------------------------------
 
-def compare(data: dict, ref: dict, report: Report) -> None:
+def _compare_document(data: dict, ref: dict, report: Report) -> None:
     doc, rdoc = data.get("document"), ref.get("document", {})
     if not doc:
         report.warn("document", "(root)",
@@ -403,6 +426,10 @@ def compare(data: dict, ref: dict, report: Report) -> None:
     elif doc.get("id") != rdoc.get("id"):
         report.error("document", "(root)",
                      f"JSON was extracted from {doc.get('id')} but the PDF is {rdoc.get('id')}")
+
+
+def compare(data: dict, ref: dict, report: Report) -> None:
+    _compare_document(data, ref, report)
 
     by_off = {hex_value(r["offset"]): r for r in data.get("registers", [])}
     ref_by_off = {hex_value(r["offset"]): r for r in ref.get("registers", [])}
@@ -481,6 +508,140 @@ def _compare_fields(reg: dict, rref: dict, label: str, page: int | None, report:
                          f"reset_sources {f.get('reset_sources')} != PDF {g['reset_sources']}", page)
         if g.get("description") or norm_prose(f.get("description", "")) != norm_name(f["name"]):
             _compare_prose(f.get("description", ""), g.get("description", ""), where, page, report)
+
+
+# ---- comparison of specification data objects against the PDF ------------------
+
+def norm_spec_prose(text: str | None) -> str:
+    """Prose of a USB-IF specification, normalized for comparison.
+
+    A hyphen between two lower-case letters is dropped, with any space after
+    it, so a line-wrap hyphen reads the same whether it was joined ("vendor"),
+    kept ("ven-dor"), or left with its line break ("ven- dor"), the way
+    usbif_tables.join_lines joins wrapped lines.
+    """
+    text = re.sub(r"(?<=[a-z])-\s?(?=[a-z])", "", text or "")
+    return re.sub(r"\s+", " ", text).strip().casefold()
+
+
+def _compare_spec_prose(ours: str | None, theirs: str | None, where: str, page: int | None,
+                        report: Report, what: str = "prose") -> None:
+    a, b = norm_spec_prose(ours), norm_spec_prose(theirs)
+    if a == b:
+        return
+    ratio = similarity(a, b)
+    if ratio < DESC_MIN_RATIO:
+        report.warn("description", where,
+                    f"{what} differs (similarity {ratio:.2f}); PDF: {(theirs or '')[:160]!r}", page)
+
+
+def _compare_spec_values(ours: dict | None, theirs: dict | None, where: str, page: int | None,
+                         report: Report, context: str = "") -> None:
+    """Value keys must match exactly; their text is compared as prose (warnings)."""
+    suffix = f" ({context})" if context else ""
+    ours, theirs = ours or {}, theirs or {}
+    for key in theirs:
+        if key not in ours:
+            report.error("field", where, f"value {key}{suffix} = {theirs[key]!r} missing from the JSON", page)
+    for key, text in ours.items():
+        if key not in theirs:
+            report.error("field", where, f"value {key}{suffix} not in the PDF", page)
+        else:
+            _compare_spec_prose(text, theirs[key], where, page, report, f"value {key}{suffix} text")
+
+
+def _compare_object_field(f: dict, g: dict, where: str, page: int | None, report: Report) -> None:
+    if norm_name(f["name"]) != norm_name(g["name"]):
+        report.error("field", where, f"name differs: PDF has {g['name']!r}", page)
+    if f.get("static") != g.get("static"):
+        report.error("field", where, f"static {f.get('static')} != PDF {g.get('static')}", page)
+    if f.get("byte_field") != g.get("byte_field"):
+        report.error("field", where, f"byte_field {f.get('byte_field')} != PDF {g.get('byte_field')}", page)
+    _compare_spec_prose(f.get("description"), g.get("description"), where, page, report)
+    _compare_spec_values(f.get("values"), g.get("values"), where, page, report)
+
+    fc, gc = f.get("values_by_context") or {}, g.get("values_by_context") or {}
+    for context in gc.keys() - fc.keys():
+        report.error("field", where, f"value context {context!r} missing from the JSON", page)
+    for context in fc.keys() - gc.keys():
+        report.error("field", where, f"value context {context!r} not in the PDF", page)
+    for context in fc.keys() & gc.keys():
+        _compare_spec_values(fc[context], gc[context], where, page, report, context)
+
+    fs = {s.get("bit_field"): s for s in f.get("subfields") or []}
+    gs = {s.get("bit_field"): s for s in g.get("subfields") or []}
+    for bit_field in gs.keys() - fs.keys():
+        name = gs[bit_field].get("name")
+        report.error("field", where, f"subfield [{bit_field}]{f' {name}' if name else ''} missing from the JSON", page)
+    for bit_field in fs.keys() - gs.keys():
+        report.error("field", where, f"subfield [{bit_field}] not in the PDF", page)
+    for bit_field in sorted(fs.keys() & gs.keys(), key=lambda b: bits(b), reverse=True):
+        s, t = fs[bit_field], gs[bit_field]
+        swhere = f"{where} / [{bit_field}] {s.get('name', '(unnamed)')}"
+        if s.get("name") != t.get("name"):
+            report.error("field", swhere, f"subfield name {s.get('name')!r} != PDF {t.get('name')!r}", page)
+        _compare_spec_prose(s.get("description"), t.get("description"), swhere, page, report)
+        _compare_spec_values(s.get("values"), t.get("values"), swhere, page, report)
+
+
+def compare_objects(data: dict, ref: dict, report: Report, tables: list[str] | None = None) -> None:
+    """Compare a specification's data objects with the PDF's tables (usbif_tables.extract).
+
+    Objects are matched by table number and fields by bit range. Names,
+    aliases, widths, source pages, static flags, byte ranges, value keys,
+    value contexts, and sub-fields (bit ranges, names, value keys) must match;
+    descriptions and value text are compared as prose and differ only as
+    warnings. tables, the manifest's table list, must each appear once.
+    """
+    _compare_document(data, ref, report)
+    ours: dict[str, dict] = {}
+    for reg in data.get("registers", []):
+        table = reg.get("table")
+        if table in ours:
+            report.error("summary", reg_label(reg), f"table {table} appears more than once in the JSON")
+        ours[table] = reg
+    theirs = {r["table"]: r for r in ref.get("registers", [])}
+    for table in tables or []:
+        if table not in ours:
+            report.error("summary", f"Table {table}", "in the manifest's tables but missing from the JSON")
+    for table in ref.get("missing", []):
+        report.error("summary", f"Table {table}", "in the manifest's tables but not found in the PDF")
+    for problem in ref.get("problems", []):
+        report.warn("summary", "(PDF)", f"the PDF table did not parse cleanly: {problem}")
+
+    for table, reg in sorted(ours.items(), key=lambda kv: table_sort_key(kv[0])):
+        label = reg_label(reg)
+        if tables and table not in tables:
+            report.error("summary", label, "not in the manifest's tables")
+        rref = theirs.get(table)
+        if rref is None:
+            if table not in ref.get("missing", []):
+                report.error("summary", label, "not found in the PDF")
+            continue
+        page = rref.get("source_page")
+        if norm_name(reg.get("name", "")) != norm_name(rref["name"]):
+            report.error("register", label, f"name differs: PDF has {rref['name']!r}", page)
+        if (reg.get("aliases") or []) != (rref.get("aliases") or []):
+            report.error("register", label, f"aliases {reg.get('aliases')} != PDF {rref.get('aliases')}", page)
+        if reg.get("width") != rref.get("width"):
+            report.error("register", label, f"width {reg.get('width')} != PDF {rref.get('width')}", page)
+        if reg.get("source_page") != page:
+            report.error("register", label, f"source_page {reg.get('source_page')} != PDF {page}", page)
+        _compare_spec_prose(reg.get("description"), rref.get("description"), label, page, report)
+
+        fields = {bits(f["bit_field"]): f for f in reg.get("fields", [])}
+        rfields = {bits(f["bit_field"]): f for f in rref.get("fields", [])}
+        for rng in sorted(fields.keys() | rfields.keys(), reverse=True):
+            where = f"{label} [{rng[0]}-{rng[1]}]"
+            f, g = fields.get(rng), rfields.get(rng)
+            # A row of a multi-page table cites its own page (the reference records it as "page").
+            fpage = g.get("page", page) if g else page
+            if g is None:
+                report.error("field", f"{where} {f['name']}", "bit range not in the PDF", page)
+            elif f is None:
+                report.error("field", f"{where} {g['name']}", "in the PDF but missing from the JSON", fpage)
+            else:
+                _compare_object_field(f, g, f"{where} {f['name']}", fpage, report)
 
 
 def mark_source_issues(report: Report, ref: dict) -> None:
@@ -564,10 +725,12 @@ def main() -> int:
     base = args.manifest.resolve().parent
     reg_path = args.registers or base / manifest["registers_file"]
     data = json.loads(Path(reg_path).read_text())
+    from extract_registers import document_format
+    usbif = document_format(manifest) == "usbif"
 
     report = Report()
     issues = load_issues(args.manifest)
-    for problem in problems(issues):
+    for problem in problems(issues, ti_form=not usbif):
         report.error("known-issues", "known_document_issues.json", problem)
     check_schema(data, base / manifest.get("schema_file", ""), report)
     check_structure(data, report)
@@ -576,10 +739,13 @@ def main() -> int:
         from fetch_document import fetch
         args.pdf = fetch(args.manifest)
     if args.pdf:
-        from extract_registers import _parse_pages, extract
-        ref = extract(args.pdf, _parse_pages(args.pages))
+        from extract_registers import _parse_pages, extract_for
+        ref = extract_for(args.pdf, args.manifest, _parse_pages(args.pages))
         mark_source_issues(report, ref)
-        compare(data, ref, report)
+        if usbif:
+            compare_objects(data, ref, report, manifest.get("tables"))
+        else:
+            compare(data, ref, report)
         title += f"\n  vs {ref['document'].get('id', '?')} ({ref['document'].get('date', '?')}): {args.pdf}"
     apply_known_issues(report, data, issues, compared_pdf=bool(args.pdf))
     unrecorded = sum("same in source document" in f.message for f in report.findings)

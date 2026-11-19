@@ -18,6 +18,15 @@ Usage:
 
 With --manifest, the output is a registers JSON ready to serve: the summary table
 is dropped and "device" is added when the device's schema has that property.
+
+A manifest with "document_format": "usbif" names a USB-IF specification
+instead. Only the manifest's "tables" are extracted (usbif_tables.py), and the
+output is the specification data shape: a document block and the data objects.
+The manifest's "document_prefix" names the document, e.g. "USB_PD" gives
+USB_PD_R3.3_V1.0:
+
+  uv run --group tools tools/extract_registers.py SPEC.pdf \\
+      --manifest specifications/<spec>/specification.json -o OUT.json
 """
 
 from __future__ import annotations
@@ -28,7 +37,7 @@ import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 MONTHS = {m: i for i, m in enumerate(
     ["JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST",
@@ -325,6 +334,49 @@ def extract(pdf_path: Path, pages: tuple[int, int] | None = None) -> dict[str, A
     }
 
 
+# ---- document formats ----------------------------------------------------------
+#
+# A manifest's "document_format" selects the parser: absent (or "ti") for TI's
+# register template above, "usbif" for USB-IF specification tables.
+
+DOCUMENT_FORMATS = ("ti", "usbif")
+
+
+def document_format(manifest: dict[str, Any] | None) -> str:
+    """The manifest's document format: 'ti' when absent; fails on an unknown value."""
+    fmt = (manifest or {}).get("document_format", "ti")
+    if fmt not in DOCUMENT_FORMATS:
+        raise SystemExit(f"unknown document_format {fmt!r}; expected one of {', '.join(DOCUMENT_FORMATS)}")
+    return fmt
+
+
+def info_reader(manifest: dict[str, Any] | None) -> Callable[[Any], dict[str, Any]]:
+    """A function from an open pdfplumber PDF to its document identity, for the manifest's format.
+
+    With no manifest, or a TI manifest, it is document_info above. A usbif
+    manifest must name its "document_prefix", or this fails with a message.
+    """
+    if document_format(manifest) == "ti":
+        return document_info
+    from usbif_tables import check_prefix, document_info as usbif_info
+    prefix = check_prefix(manifest.get("document_prefix"))
+    return lambda pdf: usbif_info(pdf, prefix)
+
+
+def extract_for(pdf_path: Path, manifest_path: Path, pages: tuple[int, int] | None = None) -> dict[str, Any]:
+    """Extract pdf_path with the parser the manifest's document_format selects.
+
+    A TI document gives extract()'s result. A USB-IF specification gives
+    {"document", "registers", "problems", "missing"} for the manifest's tables
+    (see usbif_tables.extract).
+    """
+    manifest = json.loads(manifest_path.read_text())
+    if document_format(manifest) == "ti":
+        return extract(pdf_path, pages)
+    from usbif_tables import extract as usbif_extract
+    return usbif_extract(pdf_path, manifest.get("tables") or [], manifest.get("document_prefix"), pages)
+
+
 def to_registers_json(ref: dict[str, Any], manifest_path: Path) -> dict[str, Any]:
     """Shape an extraction as the device's registers JSON."""
     manifest = json.loads(manifest_path.read_text())
@@ -353,8 +405,11 @@ def main() -> int:
     ap.add_argument("pdf", type=Path)
     ap.add_argument("-o", "--output", type=Path, help="write JSON here (default: stdout)")
     ap.add_argument("--pages", help="1-based inclusive page range, e.g. 12-61 (default: all)")
-    ap.add_argument("--manifest", type=Path, help="device.json; emit a registers JSON for that device")
+    ap.add_argument("--manifest", type=Path, help="device.json; emit a registers JSON for that device "
+                    "(or a specification.json with document_format usbif)")
     args = ap.parse_args()
+    if args.manifest and document_format(json.loads(args.manifest.read_text())) == "usbif":
+        return _main_usbif(args)
     data = extract(args.pdf, _parse_pages(args.pages))
     summary_rows = len(data["summary"])
     if args.manifest:
@@ -367,6 +422,36 @@ def main() -> int:
     else:
         sys.stdout.write(text)
     return 0
+
+
+def _main_usbif(args: argparse.Namespace) -> int:
+    """Extract a USB-IF specification's tables; exit 1 when a table is missing or a row did not parse.
+
+    Each line-wrap hyphen the parser dropped is listed on stderr for review;
+    those are information, not problems.
+    """
+    from usbif_tables import to_data
+    ref = extract_for(args.pdf, args.manifest, _parse_pages(args.pages))
+    data = to_data(ref)
+    text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    if args.output:
+        args.output.write_text(text)
+        print(f"{len(data['registers'])} data objects from {data['document'].get('id', '?')} -> {args.output}",
+              file=sys.stderr)
+    else:
+        sys.stdout.write(text)
+    joins = ref.get("hyphen_joins", [])
+    if joins:
+        print(f"{len(joins)} line-wrap hyphen(s) dropped; confirm each word is not really hyphenated:",
+              file=sys.stderr)
+        for j in joins:
+            print(f"  hyphen join: Table {j['table']} [{j['bits']}] p.{j['page']}: {j['split']} -> {j['word']}",
+                  file=sys.stderr)
+    for problem in ref["problems"]:
+        print(f"problem: {problem}", file=sys.stderr)
+    if ref["missing"]:
+        print(f"not found: Table {', Table '.join(ref['missing'])}", file=sys.stderr)
+    return 1 if ref["problems"] or ref["missing"] else 0
 
 
 if __name__ == "__main__":

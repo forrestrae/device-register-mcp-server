@@ -16,7 +16,8 @@ Issue fields:
   id           unique, stable name, e.g. "REG48-reset"
   document     literature number the issue was found in, e.g. "SLUSDV2C"
   page         1-based page number in that document, or a list of them
-  register     register offset, e.g. "48h" (omit for issues outside a register)
+  register     register offset, e.g. "48h", or a specification data object's
+               table number, e.g. "6.34" (omit for issues outside either)
   bits         field bit range, e.g. "3-3" (optional)
   check        the validator check it explains: "reset", "coverage", "width",
                "values", "access", "description", or "text" for issues the
@@ -37,6 +38,13 @@ writes a local HTML page beside the form text, so a person can confirm every
 claim against the document. The PDF is found in devices/<device>/docs/ by the
 issue's literature number; the page and images stay there, under a gitignored
 folder, because TI documents are not redistributable.
+
+A specification manifest with "document_format": "usbif" works the same way
+for list, discover, review, and reported: the PDF is identified by its title
+page (see usbif_tables.py) and an issue names a data object by table number.
+TI's feedback form does not take such documents, so `feedback` refuses them,
+and the form's text rules (plain ASCII, no markup, short page list) do not
+apply to their issues.
 
 Usage:
   uv run --group tools tools/document_issues.py list devices/bq25798/device.json
@@ -59,12 +67,28 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from table_numbers import TABLE_NUMBER  # noqa: E402
+
 ISSUES_FILE = "known_document_issues.json"
 FEEDBACK_URL = "https://www.ti.com/feedbackform/techdocfeedback"
 SEVERITIES = ("S1-Critical", "S2-Major", "S3-Minor")
 STATUSES = ("open", "reported", "fixed")
 CHECKS = ("reset", "coverage", "width", "values", "access", "description", "text")
 REQUIRED = ("id", "document", "page", "check", "severity", "summary", "description", "status")
+# An issue's "register" names a device register by hex offset ('48h') or a
+# specification data object by table number ('6.34').
+OFFSET_RE = re.compile(r"[0-9A-Fa-f]+h")
+TABLE_RE = re.compile(TABLE_NUMBER)
+
+
+def doc_format(manifest: dict[str, Any]) -> str:
+    """The manifest's document_format: 'ti' when absent, or 'usbif' (see extract_registers.py)."""
+    tools = str(Path(__file__).resolve().parent)
+    if tools not in sys.path:
+        sys.path.insert(0, tools)
+    from extract_registers import document_format
+    return document_format(manifest)
 
 
 def issues_path(manifest_path: Path) -> Path:
@@ -78,8 +102,13 @@ def load_issues(manifest_path: Path) -> list[dict[str, Any]]:
     return json.loads(path.read_text()).get("issues", [])
 
 
-def problems(issues: list[dict[str, Any]]) -> list[str]:
-    """Describe malformed entries; an empty list means the file is well formed."""
+def problems(issues: list[dict[str, Any]], ti_form: bool = True) -> list[str]:
+    """Describe malformed entries; an empty list means the file is well formed.
+
+    ti_form applies the TI feedback form's text rules (plain ASCII, no markup,
+    a page list of 50 characters at most). Pass False for a document that is
+    not filed through TI's form, such as a USB-IF specification.
+    """
     out = []
     seen = set()
     for i, issue in enumerate(issues):
@@ -96,12 +125,14 @@ def problems(issues: list[dict[str, Any]]) -> list[str]:
             out.append(f"{label}: status must be one of {', '.join(STATUSES)}")
         if issue.get("check") not in CHECKS:
             out.append(f"{label}: check must be one of {', '.join(CHECKS)}")
-        if issue.get("register") and not re.fullmatch(r"[0-9A-Fa-f]+h", issue["register"]):
-            out.append(f"{label}: register must be a hex offset like '48h'")
+        if issue.get("register") and not (OFFSET_RE.fullmatch(issue["register"])
+                                          or TABLE_RE.fullmatch(issue["register"])):
+            out.append(f"{label}: register must be a hex offset like '48h' or a table number like '6.34'")
         if issue.get("bits") and not re.fullmatch(r"\d+-\d+", issue["bits"]):
             out.append(f"{label}: bits must be 'high-low'")
         out += [f"{label}: {p}" for p in evidence_problems(issue)]
-        out += [f"{label}: {p}" for p in form_problems(issue)]
+        if ti_form:
+            out += [f"{label}: {p}" for p in form_problems(issue)]
         out += [f"{label}: {p}" for p in reported_problems(issue)]
     return out
 
@@ -245,6 +276,17 @@ def form_fields(issue: dict[str, Any], part: str) -> list[tuple[str, str]]:
     ]
 
 
+def issue_fields(issue: dict[str, Any]) -> list[tuple[str, str]]:
+    """(label, value) for an issue in a document with no feedback form."""
+    return [
+        ("Document", issue["document"]),
+        ("Summary", issue["summary"]),
+        ("Severity", issue["severity"]),
+        ("Page Number(s)", pages_text(issue["page"])),
+        ("Detailed description", issue["description"]),
+    ]
+
+
 def feedback_text(issue: dict[str, Any], part: str) -> str:
     *short, (desc_label, desc) = form_fields(issue, part)
     lines = [f"=== {issue['id']} ({issue['status']}) ===",
@@ -296,31 +338,42 @@ def mark_reported(manifest_path: Path, ids: list[str], when: date) -> list[str]:
 def discover(manifest_path: Path, pdf: Path) -> list[dict[str, Any]]:
     """Candidate issues: structural problems present in the PDF itself."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from extract_registers import extract
+    from extract_registers import extract_for
     from validate_registers import Report, check_structure
 
-    ref = extract(pdf)
+    ref = extract_for(pdf, manifest_path)
     doc = ref["document"].get("id", "")
     report = Report()
     check_structure(ref, report)
-    pages = {r["offset"].upper(): r.get("source_page") for r in ref["registers"]}
+    # A register is located by its offset, a specification data object by its table number.
+    objects = doc_format(json.loads(manifest_path.read_text())) == "usbif"
+    pages = {(r["table"] if objects else r["offset"]).upper(): r.get("source_page") for r in ref["registers"]}
+    # A row of a multi-page specification table can sit on a later page than the
+    # title; the USB-IF reference records each field's own page.
+    field_pages = {(r["table"].upper(), f["bit_field"]): f["page"]
+                   for r in ref["registers"] if objects for f in r["fields"] if f.get("page")}
     known = load_issues(manifest_path)
+    where_re = (rf"({TABLE_RE.pattern}) (.+?)(?: \[(\d+-\d+)\] (.+))?$" if objects
+                else r"([0-9A-Fa-f]+h) (.+?)(?: \[(\d+-\d+)\] (.+))?$")
 
     out: list[dict[str, Any]] = []
     for f in report.findings:
         if f.severity != "error":
             continue
-        m = re.match(r"([0-9A-Fa-f]+h) (.+?)(?: \[(\d+-\d+)\] (.+))?$", f.where)
+        m = re.match(where_re, f.where)
         if not m:
             continue
         reg, reg_name, bits, field_name = m.groups()
         if any(matches(i, f.check, f.where, doc) for i in known + out):
             continue
-        target = f"{reg_name} register (offset {reg})" + (f", bits {bits} {field_name}" if bits else "")
+        if objects:
+            target = f"Table {reg} {reg_name}" + (f", bits {bits} {field_name}" if bits else "")
+        else:
+            target = f"{reg_name} register (offset {reg})" + (f", bits {bits} {field_name}" if bits else "")
         out.append({
             "id": f"{reg}-{f.check}" + (f"-{bits}" if bits else ""),
             "document": doc,
-            "page": pages.get(reg.upper()),
+            "page": field_pages.get((reg.upper(), bits)) or pages.get(reg.upper()),
             "register": reg,
             **({"bits": bits} if bits else {}),
             "check": f.check,
@@ -336,13 +389,15 @@ def discover(manifest_path: Path, pdf: Path) -> list[dict[str, Any]]:
 # ---- review -------------------------------------------------------------------
 
 def search_terms(issue: dict[str, Any]) -> dict[int, list[str]]:
-    """Strings to box on each cited page. Without recorded evidence, the register heading."""
+    """Strings to box on each cited page. Without recorded evidence, the register
+    heading, or for a data object named by table number, the table title."""
     terms: dict[int, list[str]] = {p: [] for p in issue_pages(issue)}
     for e in issue.get("evidence", []):
         terms.setdefault(e["page"], []).append(e["text"])
     if not issue.get("evidence") and issue.get("register"):
+        reg = issue["register"]
         for p in terms:
-            terms[p].append(f"Offset = {issue['register']}")
+            terms[p].append(f"Table {reg}." if TABLE_RE.fullmatch(reg) else f"Offset = {reg}")
     return terms
 
 
@@ -360,15 +415,19 @@ def locate(pdf, issue: dict[str, Any]) -> dict[int, list[tuple[str, list[dict]]]
     return found
 
 
-def _pdf_for(doc_id: str, docs: Path, override: Path | None, cache: dict) -> tuple[Path | None, str]:
-    """The PDF to render for doc_id and a note when it is missing or a different revision."""
+def _pdf_for(doc_id: str, docs: Path, override: Path | None, cache: dict,
+             manifest: dict[str, Any] | None = None) -> tuple[Path | None, str]:
+    """The PDF to render for doc_id and a note when it is missing or a different revision.
+
+    The manifest's document_format decides how a PDF's identity is read."""
     if doc_id in cache:
         return cache[doc_id]
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from extract_registers import document_info
+    from extract_registers import info_reader
     from fetch_document import find_local
     import pdfplumber
 
+    document_info = info_reader(manifest)
     if override:
         if not override.exists():
             result = (None, f"{override} does not exist.")
@@ -380,7 +439,7 @@ def _pdf_for(doc_id: str, docs: Path, override: Path | None, cache: dict) -> tup
                 "page numbers may not line up.")
             result = (override, note)
     else:
-        found = find_local(docs, doc_id) if docs.is_dir() else None
+        found = find_local(docs, doc_id, manifest) if docs.is_dir() else None
         result = (found, "" if found else (
             f"No PDF of {doc_id} in {docs}. fetch_document.py downloads only the latest "
             "revision; place an older one there by hand, or pass --pdf."))
@@ -420,32 +479,41 @@ def review(issues: list[dict[str, Any]], manifest_path: Path, part: str, out: Pa
     import pdfplumber
 
     out.mkdir(parents=True, exist_ok=True)
+    manifest = json.loads(manifest_path.read_text())
+    ti_form = doc_format(manifest) == "ti"
     docs = manifest_path.resolve().parent / "docs"
     cache: dict = {}
     esc = html.escape
     sections = []
     for issue in issues:
         iid = issue["id"]
+        where_label = "Table" if TABLE_RE.fullmatch(issue.get("register") or "") else "Register"
         meta = " · ".join(f"{label}: {esc(issue[key])}" for label, key in
-                          (("Status", "status"), ("Register", "register"), ("Bits", "bits"), ("Validator check", "check"))
+                          (("Status", "status"), (where_label, "register"), ("Bits", "bits"), ("Validator check", "check"))
                           if issue.get(key))
         body = [
             f'<section id="{esc(iid)}"><h2><code>{esc(iid)}</code></h2>',
             f'<p class="meta">{meta}</p>',
         ]
-        url = form_url(issue["document"], part)
-        rows = "".join(f"<tr><th scope=\"row\">{esc(label)}</th><td><pre>{esc(value)}</pre></td></tr>"
-                       for label, value in form_fields(issue, part))
-        body.append(f'<h3>Feedback form fields</h3><p><a href="{esc(url)}" target="_blank" rel="noopener">Open the form</a> '
-                    "and copy each value into the field with the same label.</p>")
+        if ti_form:
+            url = form_url(issue["document"], part)
+            rows = "".join(f"<tr><th scope=\"row\">{esc(label)}</th><td><pre>{esc(value)}</pre></td></tr>"
+                           for label, value in form_fields(issue, part))
+            body.append(f'<h3>Feedback form fields</h3><p><a href="{esc(url)}" target="_blank" rel="noopener">Open the form</a> '
+                        "and copy each value into the field with the same label.</p>")
+        else:
+            rows = "".join(f"<tr><th scope=\"row\">{esc(label)}</th><td><pre>{esc(value)}</pre></td></tr>"
+                           for label, value in issue_fields(issue))
+            body.append("<h3>Issue</h3><p>No feedback channel is configured for this document yet.</p>")
         body.append(f'<table class="form">{rows}</table>')
         body.append("<h3>Evidence</h3>")
-        pdf_path, note = _pdf_for(issue["document"], docs, pdf_override, cache)
+        pdf_path, note = _pdf_for(issue["document"], docs, pdf_override, cache, manifest)
         if note:
             body.append(f'<p class="note">{esc(note)}</p>')
         if not issue.get("evidence"):
             body.append('<p class="note">No evidence text is recorded for this issue'
-                        + (", so the register heading is boxed instead" if issue.get("register") else "")
+                        + ((", so the table title is boxed instead" if where_label == "Table"
+                            else ", so the register heading is boxed instead") if issue.get("register") else "")
                         + '. Add an "evidence" list to point the reviewer at the exact text.</p>')
         if pdf_path:
             with pdfplumber.open(pdf_path) as pdf:
@@ -514,8 +582,9 @@ def main() -> int:
 
     manifest = json.loads(args.manifest.read_text())
     part = manifest.get("device_name", "")
+    fmt = doc_format(manifest)
     issues = load_issues(args.manifest)
-    bad = problems(issues)
+    bad = problems(issues, ti_form=fmt == "ti")
     if bad:
         print(f"{issues_path(args.manifest)} is malformed:\n  " + "\n  ".join(bad), file=sys.stderr)
         return 2
@@ -546,6 +615,11 @@ def main() -> int:
         return 0
 
     if args.cmd == "feedback":
+        if fmt != "ti":
+            print(f"feedback prints TI's Documentation Feedback form, which does not take {part or fmt} "
+                  f"issues. No feedback channel is configured for document_format {fmt!r} yet; "
+                  "use list or review to see the issues.", file=sys.stderr)
+            return 1
         chosen = select(issues, args.ids)
         print("\n\n".join(feedback_text(i, part) for i in chosen) or "No open issues.")
         if chosen:

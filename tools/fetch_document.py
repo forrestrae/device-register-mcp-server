@@ -10,6 +10,11 @@ Downloads are cached as devices/<device>/docs/<LITERATURE-ID>.pdf (gitignored;
 TI documents are not redistributable). A PDF already in docs/ with the same
 literature number is reused under whatever name it has.
 
+A manifest without a document_url, such as a USB-IF specification that is not
+downloaded automatically, has nothing to check or fetch: the command says so
+and exits 0. find_local() still identifies a specification already in docs/,
+by its title page (see usbif_tables.py).
+
 Usage:
   uv run --group tools tools/fetch_document.py devices/tps25751/device.json --check
   uv run --group tools tools/fetch_document.py devices/tps25751/device.json
@@ -81,11 +86,17 @@ def latest(manifest_path: Path) -> tuple[str, str]:
     return doc_id, final
 
 
-def find_local(docs: Path, doc_id: str) -> Path | None:
-    """A PDF already in docs/ whose literature number is doc_id, under any file name."""
-    from extract_registers import document_info
+def find_local(docs: Path, doc_id: str, manifest: dict | None = None) -> Path | None:
+    """A PDF already in docs/ whose document id is doc_id, under any file name.
+
+    The manifest's document_format decides how a PDF's id is read: a TI
+    literature number by default, or a USB-IF title page with the manifest's
+    document_prefix (USB_PD_R3.3_V1.0) for "usbif".
+    """
+    from extract_registers import info_reader
     import pdfplumber
 
+    document_info = info_reader(manifest)
     for pdf_path in sorted(docs.glob("*.pdf")):
         try:
             with pdfplumber.open(pdf_path) as pdf:
@@ -98,12 +109,12 @@ def find_local(docs: Path, doc_id: str) -> Path | None:
 
 def fetch(manifest_path: Path) -> Path:
     """Download the latest revision into docs/ unless it is already there."""
-    _, docs = manifest_info(manifest_path)
+    manifest, docs = manifest_info(manifest_path)
     doc_id, final = latest(manifest_path)
     target = docs / f"{doc_id}.pdf"
     if target.exists():
         return target
-    existing = find_local(docs, doc_id)
+    existing = find_local(docs, doc_id, manifest)
     if existing:
         return existing
     docs.mkdir(parents=True, exist_ok=True)
@@ -136,6 +147,11 @@ def main() -> int:
                     help="only report the latest revision and whether the registers JSON is current")
     args = ap.parse_args()
 
+    if not json.loads(args.manifest.read_text()).get("document_url"):
+        docs = args.manifest.resolve().parent / "docs"
+        print(f"{args.manifest} has no document_url, so there is no published revision to "
+              f"{'check' if args.check else 'download'}. Place the document in {docs} by hand.")
+        return 0
     doc_id, final = latest(args.manifest)
     current = registers_document_id(args.manifest)
     print(f"latest:  {doc_id}  {final.split('?')[0]}")

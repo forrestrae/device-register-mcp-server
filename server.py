@@ -28,6 +28,10 @@ from typing import Any, Dict, List
 import jsonschema
 from mcp.server.mcpserver import MCPServer
 
+# Table numbers are shared with the tools, which parse and validate the same data.
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+from table_numbers import TABLE_NUMBER, table_sort_key  # noqa: E402
+
 # Configure logging to stderr to avoid interfering with stdio transport
 logging.basicConfig(
     level=logging.INFO,
@@ -392,12 +396,6 @@ def object_details(reg_info: Dict[str, Any]) -> str:
     return f"Width: {format_width(reg_info['width'])}\n{aliases}{source_line(reg_info)}"
 
 
-def table_sort_key(table: str | None) -> tuple:
-    """Order table numbers numerically: '6.9' before '6.10', and '6.34' before 'A.1'."""
-    parts = (table or "").split(".")
-    return tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in parts)
-
-
 def register_key(name: str) -> str:
     """Normalize a register name the way REGISTERS is keyed ('Power Path Status' -> 'POWER_PATH_STATUS')."""
     return name.strip().upper().replace(" ", "_")
@@ -437,7 +435,7 @@ ALIASES: Dict[str, str] = build_alias_index(REGISTERS)
 DOCUMENT: Dict[str, Any] | None = _REGISTER_DATA.get("document")
 
 # A query that is a table number, optionally preceded by the word "Table": "6.34", "Table A.1".
-TABLE_QUERY_RE = re.compile(r"^(table\s+)?([0-9A-Z]+(\.[0-9]+)+)$", re.IGNORECASE)
+TABLE_QUERY_RE = re.compile(rf"^(table\s+)?({TABLE_NUMBER})$", re.IGNORECASE)
 
 
 def table_query(query: str) -> str | None:
