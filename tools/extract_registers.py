@@ -30,8 +30,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import pdfplumber
-
 MONTHS = {m: i for i, m in enumerate(
     ["JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST",
      "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"], start=1)}
@@ -68,10 +66,17 @@ def _join(text: str) -> str:
 
 
 def _join_name(text: str) -> str:
-    """Join a wrapped field-name cell. 'AC2_PRESENT_MA' + 'SK' is one identifier;
-    'I2C Controller' + 'NACked' is two words."""
+    """Join a wrapped field-name cell. 'AC2_PRESENT_MA' + 'SK' and
+    'PortGuaranteedPDP_0p5' + 'W' are one identifier; 'I2C Controller' + 'NACked'
+    is two words."""
     lines = [l.strip() for l in text.splitlines() if l.strip()]
-    if len(lines) > 1 and all(re.fullmatch(r"[A-Z0-9_.:]+", l) for l in lines):
+    if len(lines) > 1 and (
+        all(re.fullmatch(r"[A-Z0-9_.:]+", l) for l in lines)
+        # A mixed-case identifier: no spaces on any line, an underscore, and no
+        # continuation line that starts a new capitalized word ('VBUS_OVP' + 'Threshold').
+        or (all(re.fullmatch(r"\S+", l) for l in lines) and "_" in "".join(lines)
+            and not any(re.match(r"[A-Z][a-z]", l) for l in lines[1:]))
+    ):
         return "".join(lines)
     return _join(text)
 
@@ -227,6 +232,8 @@ def _rows_from_words(page, table) -> list[list[str]]:
 
 
 def extract(pdf_path: Path, pages: tuple[int, int] | None = None) -> dict[str, Any]:
+    import pdfplumber  # imported here so the text helpers above load without the tools group
+
     with pdfplumber.open(pdf_path) as pdf:
         doc = document_info(pdf)
         registers: list[Register] = []

@@ -205,3 +205,16 @@ def test_server_serves_device(manifest_path):
     for key in ("get", "explain", "search"):
         assert "Source:" in result[key], f"{key} output lacks the Source line"
     assert "not found" not in result["explain"].lower(), "explain_bitfield rejected a register name with spaces"
+
+
+@pytest.mark.parametrize("cell, expected", [
+    ("AC2_PRESENT_MA\nSK", "AC2_PRESENT_MASK"),
+    ("PortGuaranteedPDP_0p5\nW", "PortGuaranteedPDP_0p5W"),  # SLVUCR8B p.55, 78h bits 40-32
+    ("I2C Controller\nNACked", "I2C Controller NACked"),
+    ("Battery Last Full Charge\nCapacity", "Battery Last Full Charge Capacity"),
+    ("Source\nInputs", "Source Inputs"),
+    ("VBUS_OVP\nThreshold", "VBUS_OVP Threshold"),  # a new word after an identifier keeps its space
+])
+def test_join_name(cell, expected):
+    from extract_registers import _join_name  # needs no pdfplumber
+    assert _join_name(cell) == expected

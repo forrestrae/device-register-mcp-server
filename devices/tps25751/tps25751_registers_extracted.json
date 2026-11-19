@@ -4024,7 +4024,7 @@
         },
         {
           "bit_field": "40-32",
-          "name": "PortGuaranteedPDP_0p5 W",
+          "name": "PortGuaranteedPDP_0p5W",
           "access_type": "R/W",
           "reset": "0h",
           "description": "Minimum power the port is guaranteed to always be able to provide in 0.5W steps. (0.5W per LSB)"

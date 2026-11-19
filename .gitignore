@@ -5,6 +5,9 @@ venv/
 # Texas Instruments datasheets — not redistributable
 devices/**/docs/**
 
+# Standards documents (USB-IF and others): license terms forbid redistribution
+specifications/**/docs/**
+
 # IDE — JetBrains/CLion
 .idea/
 

@@ -63,6 +63,177 @@
       "reported": {
         "date": "2026-11-18"
       }
+    },
+    {
+      "id": "7Dh-battery-3-labels",
+      "document": "SLVUCR8B",
+      "page": 58,
+      "register": "7Dh",
+      "bits": "287-216",
+      "check": "text",
+      "severity": "S2-Major",
+      "summary": "Tx Battery Capabilities: bits 287-216 described as battery index 0, and field names repeat",
+      "description": "Section 3.2.35, Tx Battery Capabilities Register (Offset = 7Dh), Table 3-37, page 58. The register holds four 72-bit battery entries. The entry in bits 287-216 names its fields PID 3 and VID 3, but every description in that entry says \"for battery index 0\", the same text as the entry in bits 71-0. The entry should read \"for battery index 3\".\nThe names Battery Type, Battery Design Capacity, and Battery Last Full Charge Capacity each appear four times with no index, while PID and VID carry 0 to 3. Please add the battery index to those field names (for example Battery Type 3) so each field has a unique name.",
+      "evidence": [
+        {
+          "page": 58,
+          "text": "PID 3"
+        },
+        {
+          "page": 58,
+          "text": "VID 3"
+        },
+        {
+          "page": 58,
+          "text": "Battery type for battery index 0."
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "7Bh-battery-3-name",
+      "document": "SLVUCR8B",
+      "page": 57,
+      "register": "7Bh",
+      "bits": "127-112",
+      "check": "text",
+      "severity": "S3-Minor",
+      "summary": "BSDO: bits 127-112 named Battery 3 Present Info instead of Battery 3 Present Capacity",
+      "description": "Section 3.2.34, Transmitted Battery Status Data Objects (BSDO) Register (Offset = 7Bh), Table 3-36, page 57. Bits 127-112 are named \"Battery 3 Present Info\". The matching fields for batteries 0 to 2 (bits 31-16, 63-48, 95-80) are named \"Present Capacity\", and the entry layout is the same for all four batteries. The field should be named \"Battery 3 Present Capacity\".",
+      "evidence": [
+        {
+          "page": 57,
+          "text": "Battery 3 Present Info"
+        },
+        {
+          "page": 57,
+          "text": "Battery 2 Present Capacity"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "7Ah-description-and-PTF",
+      "document": "SLVUCR8B",
+      "page": 56,
+      "register": "7Ah",
+      "check": "text",
+      "severity": "S3-Minor",
+      "summary": "Transmitted PPS Status: description says BSDO, and PTF value 00b is not defined",
+      "description": "Section 3.2.33, Transmitted PPS Status Data Block Register (Offset = 7Ah), page 56.\n- The register description begins \"Transmit PPS Status Data Block (BSDO)\". BSDO is the Battery Status Data Objects register at 7Bh; this register is the PPS Status Data Block.\n- Table 3-35, PTF (bits 26-25), defines 01b (normal), 10b (warning zone), and 11b (over-temperature). Value 00b is not defined, although it is the field's reset value. Please state what 00b means.",
+      "evidence": [
+        {
+          "page": 56,
+          "text": "Transmit PPS Status Data Block (BSDO)"
+        },
+        {
+          "page": 56,
+          "text": "(01b), warning zone (10b), or over-temperature (11b)"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "78h-port-type-words",
+      "document": "SLVUCR8B",
+      "page": 55,
+      "register": "78h",
+      "check": "text",
+      "severity": "S2-Major",
+      "summary": "TX Source Info: two Port Type bits, and the relation between the two 32-bit words is not described",
+      "description": "Section 3.2.32, TX Source Info Register (Offset = 78h), Table 3-34, page 55. Bit 63 (PortType) and bit 31 (Port Type) have the same description, and the upper word gives the port's PDP in 0.5 W steps (bits 49-32) while the lower word gives it in 1 W steps (bits 23-0). The page does not say which word is sent in response to Get_Source_Info, whether the firmware derives one word from the other, or which bits the host should write. The description also says the register \"is automatically updated by the PD firmware\" while every field is R/W, so it is unclear whether host writes are kept. Please describe the purpose of each word and which fields the host is expected to program.",
+      "evidence": [
+        {
+          "page": 55,
+          "text": "PortType"
+        },
+        {
+          "page": 55,
+          "text": "Port Type"
+        },
+        {
+          "page": 55,
+          "text": "automatically updated by the PD"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "77h-gate-bit-name",
+      "document": "SLVUCR8B",
+      "page": [
+        46,
+        54
+      ],
+      "register": "77h",
+      "check": "text",
+      "severity": "S3-Minor",
+      "summary": "Tx Source Capabilities Extended refers to PD3 Configuration bit SourceCapExtMsg, which does not exist",
+      "description": "Section 3.2.31, Tx Source Capabilities Extended Data Block Register (Offset = 77h), page 54. The description refers to \"the PD3 configuration register (0x42) bit SourceCapExtMsg\". PD3 Configuration (42h), Table 3-26 on page 46, has no field by that name; the enabling bit is bit 8, \"Support Source Extended Message\". The other Tx registers use the 42h field name without spaces (for example SupportPPSStatus on page 56). Please change the reference to SupportSourceExtendedMessage.",
+      "evidence": [
+        {
+          "page": 54,
+          "text": "SourceCapExtMsg"
+        },
+        {
+          "page": 46,
+          "text": "Support Source Extended"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "42h-TX_MIBDB_SOP-undocumented",
+      "document": "SLVUCR8B",
+      "page": 46,
+      "register": "42h",
+      "bits": "7-7",
+      "check": "text",
+      "severity": "S2-Major",
+      "summary": "PD3 Configuration Auto Get MIDB stores data in register 0x73, which the manual does not document",
+      "description": "Section 3.2.24, PD3 Configuration Register (Offset = 42h), Table 3-26, page 46, bit 7 Auto Get MIDB. The description says the received Manufacturer Info message \"will be stored in TX_MIBDB_SOP register (0x73)\". The manual has no register at offset 73h: it is absent from the register summary and from the detailed descriptions, so the host cannot read the data this bit collects. The name also differs from the MIDB spelling used for the same data elsewhere (bit 7 Auto Get MIDB here; bit 29 MIDB Received in 14h, 16h, and 18h). Please document register 73h, or correct the reference if the data is stored elsewhere.",
+      "evidence": [
+        {
+          "page": 46,
+          "text": "TX_MIBDB_SOP register"
+        },
+        {
+          "page": 46,
+          "text": "(0x73)"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "rev-B-misspellings-2",
+      "document": "SLVUCR8B",
+      "page": [
+        46,
+        59
+      ],
+      "check": "text",
+      "severity": "S3-Minor",
+      "summary": "Further misspellings in PD3 Configuration and Transmit Sink Capabilities Extended",
+      "description": "These were found after rev-B-misspellings was filed.\n- Page 46, PD3 Configuration (42h), bit 7 Auto Get MIDB: \"GetManufaturerInfo\" should be \"Get_Manufacturer_Info\", \"msesage\" should be \"message\", and \"Discovery_Identity\" should be \"Discover_Identity\".\n- Page 59, Transmit Sink Capabilities Extended Data Block (7Eh), bits 47-40: the field name \"Touch Temprature\" should be \"Touch Temperature\", as the same field is named on page 54 for 77h.",
+      "evidence": [
+        {
+          "page": 46,
+          "text": "GetManufaturerInfo"
+        },
+        {
+          "page": 46,
+          "text": "msesage"
+        },
+        {
+          "page": 46,
+          "text": "Discovery_Identity"
+        },
+        {
+          "page": 59,
+          "text": "Temprature"
+        }
+      ],
+      "status": "open"
     }
   ]
 }
