@@ -1,0 +1,1526 @@
+{
+  "document": {
+    "id": "USB_PD_R3.3_V1.0",
+    "revision": "3.3",
+    "version": "1.0",
+    "date": "2026-10-16",
+    "title": "Universal Serial Bus Power Delivery Specification, Release 3.3, Version 1.0"
+  },
+  "registers": [
+    {
+      "name": "Battery Status Data Object",
+      "table": "6.24",
+      "width": 32,
+      "source_page": 146,
+      "aliases": [
+        "BSDO"
+      ],
+      "fields": [
+        {
+          "bit_field": "31-16",
+          "name": "Battery Present Capacity",
+          "static": false,
+          "values": {
+            "0000h..FFFEh": "Battery's State of Charge (SoC) in 0.1 WH increments",
+            "FFFFh": "Battery's SoC is unknown."
+          }
+        },
+        {
+          "bit_field": "15-12",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "11-10",
+          "name": "Battery Charging Status",
+          "static": false,
+          "description": "When Battery Present is 0b or Battery Present Capacity is FFFFh : Reserved, receiver Shall ignore this field.",
+          "values_by_context": {
+            "When Battery Present is 1b": {
+              "00b": "Battery is Charging.",
+              "01b": "Battery is Discharging.",
+              "10b": "Battery is Idle.",
+              "11b": "Invalid, receiver Shall ignore this field."
+            }
+          }
+        },
+        {
+          "bit_field": "9-9",
+          "name": "Battery Present",
+          "static": false,
+          "values": {
+            "0b": "Battery is not present.",
+            "1b": "Battery is present."
+          }
+        },
+        {
+          "bit_field": "8-8",
+          "name": "Invalid Battery Reference",
+          "static": false,
+          "values": {
+            "0b": "Get_Battery_Status Message contained a valid Battery reference or slot.",
+            "1b": "Get_Battery_Status Message contained a Battery reference or slot that does not exist."
+          }
+        },
+        {
+          "bit_field": "7-0",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        }
+      ]
+    },
+    {
+      "name": "Source_Info Data Object 1",
+      "table": "6.29",
+      "width": 32,
+      "source_page": 154,
+      "aliases": [
+        "SIDO1"
+      ],
+      "fields": [
+        {
+          "bit_field": "31-31",
+          "name": "Port Type",
+          "static": true,
+          "description": "Indicates whether the amount of power the Port can provide is fixed or can change dynamically. See Section 3.2 for description of Managed vs Guaranteed Capability.",
+          "values": {
+            "0b": "Managed Capability Port.",
+            "1b": "Guaranteed Capability Port."
+          }
+        },
+        {
+          "bit_field": "30-24",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "23-16",
+          "name": "Port Maximum PDP",
+          "static": true,
+          "description": "Maximum power the Port will provide in 1W steps. Note: This field Shall equal RoundDown(Port Maximum PDP in SIDO2) to 1W."
+        },
+        {
+          "bit_field": "15-8",
+          "name": "Port Present PDP",
+          "static": false,
+          "description": "Power the Port is presently capable of supplying in 1W steps, including limitations due to Cable Capabilities or abnormal operating conditions (e.g., elevated temperature, low input voltage, etc.)."
+        },
+        {
+          "bit_field": "7-0",
+          "name": "Port Reported PDP",
+          "static": false,
+          "description": "Power the Port is offering, in 1W steps, equal to the power offered in the Source_Capabilities Message in SPR mode or the EPR_Source_Capabilities Message in EPR mode. Note: Computed as RoundDown(largest of the products of the voltage times current of the Fixed Supply PDOs returned in the Source_Capabilities Message or EPR_Source_Capabilities Message) to 1W. May be Static for Guaranteed Capability Ports."
+        }
+      ]
+    },
+    {
+      "name": "Source_Info Data Object 2",
+      "table": "6.30",
+      "width": 32,
+      "source_page": 154,
+      "aliases": [
+        "SIDO2"
+      ],
+      "fields": [
+        {
+          "bit_field": "31-31",
+          "name": "Port Type",
+          "static": true,
+          "description": "Indicates whether the amount of power the Port can provide is fixed or can change dynamically. See Section 3.2 for description of Managed vs Guaranteed Capability.",
+          "values": {
+            "0b": "Managed Capability Port.",
+            "1b": "Guaranteed Capability Port."
+          }
+        },
+        {
+          "bit_field": "30-30",
+          "name": "DPS Port",
+          "static": true,
+          "description": "Indicates whether the Source will behave as a Dynamic Power Source.",
+          "values": {
+            "0b": "Non DPS Port",
+            "1b": "DPS Port (Port Type Shall be set to 0b in both SIDO1 and SIDO2)"
+          }
+        },
+        {
+          "bit_field": "29-18",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "17-9",
+          "name": "Port Maximum PDP",
+          "static": true,
+          "description": "Maximum power the Port will provide in 0.5W steps. Note: The SIDO1 Port Maximum PDP field is RoundDown(this value) to 1W."
+        },
+        {
+          "bit_field": "8-0",
+          "name": "Port Guaranteed PDP",
+          "static": true,
+          "description": "Minimum power the Port is guaranteed to always be able to provide in 0.5W steps."
+        }
+      ]
+    },
+    {
+      "name": "ID Header VDO",
+      "table": "6.34",
+      "width": 32,
+      "source_page": 159,
+      "fields": [
+        {
+          "bit_field": "31-31",
+          "name": "Communications Capable as USB Host",
+          "static": true,
+          "values": {
+            "0b": "Product is not capable of enumerating USB Devices.",
+            "1b": "Product is capable of enumerating USB Devices."
+          }
+        },
+        {
+          "bit_field": "30-30",
+          "name": "Communications Capable as USB Device",
+          "static": true,
+          "values": {
+            "0b": "Product is not capable of being enumerated as a USB Device.",
+            "1b": "Product is capable of being enumerated as a USB Device."
+          }
+        },
+        {
+          "bit_field": "29-27",
+          "name": "Product Type (UFP/Cable Plug/VPD)",
+          "static": true,
+          "values_by_context": {
+            "SOP (UFP)": {
+              "000b": "Not a UFP",
+              "001b": "PDUSB Hub",
+              "010b": "PDUSB Peripheral",
+              "011b": "PSD",
+              "100b": "Invalid; receiver Should ignore this field",
+              "101b": "Deprecated, Alternate Mode Adapter (AMA)",
+              "110b..111b": "Invalid; receiver Should ignore this field"
+            },
+            "SOP' (Cable Plug/VPD)": {
+              "000b": "Not a Cable Plug/VPD",
+              "001b..010b": "Invalid; receiver Should ignore this field",
+              "011b": "Passive Cable",
+              "100b": "Active Cable",
+              "101b": "Invalid; receiver Should ignore this field",
+              "110b": "VCONN Powered USB Device (VPD)",
+              "111b": "Invalid, Shall Not be use"
+            }
+          }
+        },
+        {
+          "bit_field": "26-26",
+          "name": "Alternate Modes Supported",
+          "static": true,
+          "description": "Shall indicate whether or not the Product (either a Cable Plug or a Device that can operate in the UFP role) is capable of supporting Alternate Modes. A product that supports Alternate Modes Shall respond to the Discover SVIDs Command with a list of SVIDs for all of the Alternate Modes it is capable of supporting whether or not those Modes can currently be entered. Note: The Alternate Modes Supported bit does not describe a DFP's Alternate Mode Controller functionality.",
+          "values": {
+            "0b": "Product is not capable of supporting Alternate Modes.",
+            "1b": "Product is capable of supporting Alternate Modes."
+          }
+        },
+        {
+          "bit_field": "25-23",
+          "name": "Product Type (DFP)",
+          "static": true,
+          "description": "SOP': Reserved, Shall Not be used. See Section 6.4.12.3.1 .",
+          "values_by_context": {
+            "SOP (DFP)": {
+              "000b": "Not a DFP",
+              "001b": "PDUSB Hub",
+              "010b": "PDUSB Host",
+              "011b": "Power Brick",
+              "100b": "Alternate Mode Controller (AMC)",
+              "101b..111b": "Invalid, Shall Not be used."
+            }
+          }
+        },
+        {
+          "bit_field": "22-21",
+          "name": "Connector Type",
+          "static": true,
+          "values": {
+            "00b": "Deprecated, Unknown connector type",
+            "01b": "Invalid, Shall Not be used.",
+            "10b": "USB Type-C Receptacle",
+            "11b": "USB Type-C Plug"
+          }
+        },
+        {
+          "bit_field": "20-16",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "15-0",
+          "name": "USB Vendor ID",
+          "static": true,
+          "description": "Vendor ID assigned to the product vendor by USB-IF. For USB Devices or Hubs which support USB Communications the USB Vendor ID field Shall be identical to the Vendor ID field defined in the product's USB Device Descriptor (see [USB2] and [USB3]). See Section 6.1.5."
+        }
+      ]
+    },
+    {
+      "name": "Cert Stat VDO",
+      "table": "6.38",
+      "width": 32,
+      "source_page": 162,
+      "fields": [
+        {
+          "bit_field": "31-0",
+          "name": "XID",
+          "static": true,
+          "description": "Value provided by the USB-IF and assigned to the product by the vendor."
+        }
+      ]
+    },
+    {
+      "name": "Product VDO",
+      "table": "6.39",
+      "width": 32,
+      "source_page": 162,
+      "fields": [
+        {
+          "bit_field": "31-16",
+          "name": "USB Product ID",
+          "static": true,
+          "description": "Product ID assigned to the Port by the Vendor. See Section 6.1.5"
+        },
+        {
+          "bit_field": "15-0",
+          "name": "bcdDevice",
+          "static": true,
+          "description": "Device Version assigned to the Port by the Vendor"
+        }
+      ]
+    },
+    {
+      "name": "UFP VDO (v1.3)",
+      "table": "6.40",
+      "width": 32,
+      "source_page": 163,
+      "fields": [
+        {
+          "bit_field": "31-29",
+          "name": "UFP VDO Version",
+          "static": true,
+          "description": "Version Number of the VDO (not this specification Version). This field indicates the expected content for the UFP VDO.",
+          "values": {
+            "000b": "Deprecated, Version 1.0",
+            "001b": "Deprecated, Version 1.1",
+            "010b": "Deprecated, Version 1.2",
+            "011b": "Version 1.3",
+            "100b..111b": "Invalid, Shall Not be used."
+          }
+        },
+        {
+          "bit_field": "28-28",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "27-27",
+          "name": "UFP [USB4] Capability",
+          "static": true,
+          "description": "UFP's Capability when operating as either a PDUSB Device or PDUSB Hub.",
+          "values": {
+            "0b": "UFP does not support [USB4].",
+            "1b": "UFP supports [USB4]."
+          }
+        },
+        {
+          "bit_field": "26-26",
+          "name": "UFP [USB3] Capability",
+          "static": true,
+          "description": "UFP's Capability when operating as either a PDUSB Device or PDUSB Hub.",
+          "values": {
+            "0b": "UFP does not support [USB3].",
+            "1b": "UFP supports [USB3]."
+          }
+        },
+        {
+          "bit_field": "25-24",
+          "name": "UFP [USB2] Capability",
+          "static": true,
+          "description": "UFP's Capability when operating as either a PDUSB Device or PDUSB Hub.",
+          "values": {
+            "00b": "UFP does not support [USB2].",
+            "01b": "UFP supports [USB2].",
+            "10b": "UFP supports [USB2] as a USB Billboard Device only.",
+            "11b": "Invalid, receiver Shall assume 00b."
+          }
+        },
+        {
+          "bit_field": "23-22",
+          "name": "Connector Type (Legacy)",
+          "static": true,
+          "description": "Deprecated. Shall be set to 00b, and Shall be Ignored by the receiver. The Connector Type (Legacy) field was previously used for the UFP VDO's Connector Type. The receiver can find this information in the Connector Type field in the ID Header VDO."
+        },
+        {
+          "bit_field": "21-12",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "11-11",
+          "name": "USB Lanes Supported",
+          "static": true,
+          "description": "Indicates the number of lanes supported by the [USB3] Device Controller or Hub Upstream Port. If UFP [USB3] Capability is not supported, this field Shall be set to 0b and Shall be Ignored by the receiver.",
+          "values": {
+            "0b": "One lane (x1)",
+            "1b": "Two lanes (x2)"
+          }
+        },
+        {
+          "bit_field": "10-8",
+          "name": "VCONN Power",
+          "static": true,
+          "description": "When the VCONN Required field is set to \"Yes\" the VCONN Power Field indicates the VCONN power needed by the AMA for full functionality: When the VCONN Required field is set to \"No\" the VCONN Power field is Reserved and Shall be set to zero.",
+          "values": {
+            "000b": "1W",
+            "001b": "1.5W",
+            "010b": "2W",
+            "011b": "3W",
+            "100b": "4W",
+            "101b": "5W",
+            "110b": "6W",
+            "111b": "Invalid, Shall Not be used."
+          }
+        },
+        {
+          "bit_field": "7-7",
+          "name": "VCONN Required",
+          "static": true,
+          "description": "Indicates whether the AMA requires VCONN in order to Function. When the Alternate Mode fields indicate no modes are supported, the VCONN Required field is Reserved and Shall be set to zero.",
+          "values": {
+            "0b": "No",
+            "1b": "Yes"
+          }
+        },
+        {
+          "bit_field": "6-6",
+          "name": "VBUS Required",
+          "static": true,
+          "description": "Indicates whether the AMA requires VBUS in order to function. When the Alternate Mode fields indicate no modes are supported, the VBUS Required field is Reserved and Shall be set to zero.",
+          "values": {
+            "0b": "Yes",
+            "1b": "No"
+          }
+        },
+        {
+          "bit_field": "5-5",
+          "name": "No Signal Reconfig. Alternate Mode Support",
+          "static": true,
+          "description": "Indicates support for Alternate Modes that do not reconfigure the signals on the [USB-C] connector.",
+          "values": {
+            "0b": "No",
+            "1b": "Yes"
+          }
+        },
+        {
+          "bit_field": "4-4",
+          "name": "Non-[TBT3] Signal Reconfig. Alternate Mode Support",
+          "static": true,
+          "description": "Indicates support for Alternate Modes that reconfigure the signals on the [USB-C] connector - except for [TBT3]",
+          "values": {
+            "0b": "No",
+            "1b": "Yes"
+          }
+        },
+        {
+          "bit_field": "3-3",
+          "name": "[TBT3] Alternate Mode Support",
+          "static": true,
+          "description": "Indicates support for [TBT3] Alternate Mode",
+          "values": {
+            "0b": "No",
+            "1b": "Yes"
+          }
+        },
+        {
+          "bit_field": "2-0",
+          "name": "USB Highest Speed",
+          "static": true,
+          "description": "Port's highest speed capability. Note: The DFP Shall consider all values, including Invalid, indicated in this field that are higher than the highest value that the DFP recognizes as being Valid and functionally compatible with the highest speed that the DFP supports.",
+          "values": {
+            "000b": "[USB2] only, no SuperSpeed support",
+            "001b": "[USB3] Gen1",
+            "010b": "[USB3]/[USB4] Gen2",
+            "011b": "[USB4] Gen3",
+            "100b": "[USB4] Gen4",
+            "101b..111b": "Invalid, Shall Not be used."
+          }
+        }
+      ]
+    },
+    {
+      "name": "UFP VDO 1 (v1.0)",
+      "table": "6.41",
+      "width": 32,
+      "source_page": 165,
+      "fields": [
+        {
+          "bit_field": "31-29",
+          "name": "UFP VDO Version",
+          "static": true,
+          "description": "Version Number of the VDO (not this specification Version). This field indicates the expected content for the UFP VDO.",
+          "values": {
+            "000b": "Version 1.0",
+            "001b..111b": "Invalid, Shall Not be used."
+          }
+        },
+        {
+          "bit_field": "28-28",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "27-27",
+          "name": "UFP [USB4] Capability",
+          "static": true,
+          "description": "Same as v1.3. Please refer to UFP VDO (Table 6.40)"
+        },
+        {
+          "bit_field": "26-26",
+          "name": "UFP [USB3] Capability",
+          "static": true,
+          "description": "Same as v1.3. Please refer to UFP VDO (Table 6.40)"
+        },
+        {
+          "bit_field": "25-24",
+          "name": "UFP [USB2] Capability",
+          "static": true,
+          "description": "Same as v1.3. Please refer to UFP VDO (Table 6.40)"
+        },
+        {
+          "bit_field": "23-6",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "5-5",
+          "name": "No Signal Reconfig. Alternate Mode Support",
+          "static": true,
+          "description": "Same as v1.3. Please refer to UFP VDO (Table 6.40)"
+        },
+        {
+          "bit_field": "4-4",
+          "name": "Non-[TBT3] Signal Reconfig. Alternate Mode Support",
+          "static": true,
+          "description": "Same as v1.3. Please refer to UFP VDO (Table 6.40)"
+        },
+        {
+          "bit_field": "3-3",
+          "name": "[TBT3] Alternate Mode Support",
+          "static": true,
+          "description": "Same as v1.3. Please refer to UFP VDO (Table 6.40)"
+        },
+        {
+          "bit_field": "2-0",
+          "name": "USB Highest Speed",
+          "static": true,
+          "description": "Port's highest speed capability. Note: The DFP Shall consider all values, including Invalid, indicated in this field that are higher than the highest value that the DFP recognizes as being Valid and functionally compatible with the highest speed that the DFP supports.",
+          "values": {
+            "000b": "[USB2] only, no SuperSpeed support",
+            "001b": "[USB3] Gen1",
+            "010b": "[USB3]/[USB4] Gen2",
+            "011b": "[USB4] Gen3",
+            "100b..111b": "Invalid, Shall Not be used."
+          }
+        }
+      ]
+    },
+    {
+      "name": "UFP VDO 2 (v1.0)",
+      "table": "6.42",
+      "width": 32,
+      "source_page": 166,
+      "fields": [
+        {
+          "bit_field": "31-30",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "29-23",
+          "name": "[USB4] Min Power",
+          "static": true,
+          "description": "Minimum power in watts required to function in [USB4] operation, rounded-up to the next integer value."
+        },
+        {
+          "bit_field": "22-16",
+          "name": "[USB4] Max Power",
+          "static": true,
+          "description": "Power in watts required for full functionality in [USB4] operation, rounded-up to the next integer value."
+        },
+        {
+          "bit_field": "15-14",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "13-7",
+          "name": "[USB3] Min Power",
+          "static": true,
+          "description": "Minimum power in watts required to function in [USB3] operation, rounded-up to the next integer value."
+        },
+        {
+          "bit_field": "6-0",
+          "name": "[USB3] Max Power",
+          "static": true,
+          "description": "Power in watts required for full functionality in [USB3] operation, rounded-up to the next integer value."
+        }
+      ]
+    },
+    {
+      "name": "DFP VDO (v1.3)",
+      "table": "6.43",
+      "width": 32,
+      "source_page": 166,
+      "fields": [
+        {
+          "bit_field": "31-29",
+          "name": "DFP VDO Version",
+          "static": true,
+          "description": "Version Number of the VDO (not this specification Version). This field indicates the expected content for the DFP VDO.",
+          "values": {
+            "000b": "Deprecated, Version 1.0",
+            "001b": "Deprecated, Version 1.1",
+            "010b": "Deprecated, Version 1.2",
+            "011b": "Version 1.3",
+            "100b..111b": "Invalid, Shall Not be used."
+          }
+        },
+        {
+          "bit_field": "28-27",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "26-26",
+          "name": "DFP [USB4] Capability",
+          "static": true,
+          "values": {
+            "0b": "DFP does not support [USB4].",
+            "1b": "DFP supports [USB4]."
+          }
+        },
+        {
+          "bit_field": "25-25",
+          "name": "DFP [USB3] Capability",
+          "static": true,
+          "values": {
+            "0b": "DFP does not support [USB3].",
+            "1b": "DFP supports [USB3]."
+          }
+        },
+        {
+          "bit_field": "24-24",
+          "name": "DFP [USB2] Capability",
+          "static": true,
+          "values": {
+            "0b": "DFP does not support [USB2].",
+            "1b": "DFP supports [USB2]."
+          }
+        },
+        {
+          "bit_field": "23-22",
+          "name": "Connector Type (Legacy)",
+          "static": true,
+          "description": "Deprecated. Shall be set to 00b, and Shall be Ignored by the receiver. The Connector Type (Legacy) field was previously used for the DFP VDO's Connector Type. The receiver can find this information in the Connector Type field in the ID Header VDO ( Section 6.4.12.3.1)."
+        },
+        {
+          "bit_field": "21-12",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "11-11",
+          "name": "USB Lanes Supported",
+          "static": true,
+          "description": "Indicates the number of lanes supported by the [USB3] Host Controller or Hub Downstream Port. If DFP [USB3] Capability is not supported, this field Shall be set to 0b and Shall be Ignored by the receiver.",
+          "values": {
+            "0b": "One lane (x1)",
+            "1b": "Two lanes (x2)"
+          }
+        },
+        {
+          "bit_field": "10-10",
+          "name": "No Signal Reconfig. Alternate Mode Support",
+          "static": true,
+          "description": "Indicates support for Alternate Modes that do not reconfigure the signals on the [USB-C] connector, as an Alternate Mode Controller.",
+          "values": {
+            "0b": "No",
+            "1b": "Yes"
+          }
+        },
+        {
+          "bit_field": "9-9",
+          "name": "Non-[TBT3] Signal Reconfig. Alternate Mode Support",
+          "static": true,
+          "description": "Indicates the DFP's support for Alternate Modes that reconfigure the signals on the [USB-C] connector - except for [TBT3], as an Alternate Mode Controller.",
+          "values": {
+            "0b": "No",
+            "1b": "Yes"
+          }
+        },
+        {
+          "bit_field": "8-8",
+          "name": "[TBT3] Alternate Mode Support",
+          "static": true,
+          "description": "Indicates the DFP's support for [TBT3] Alternate Mode as an Alternate Mode Controller.",
+          "values": {
+            "0b": "No",
+            "1b": "Yes"
+          }
+        },
+        {
+          "bit_field": "7-5",
+          "name": "USB Highest Speed",
+          "static": true,
+          "description": "Port's highest speed capability. If no USB capability is supported by the DFP, (e.g. DFP [USB4], [USB3], and [USB2] Capabilities are all 0) this field Shall be set to 000b and Shall be Ignored by the receiver. Note: The receiver Shall consider all values, including Invalid, indicated in this field that are higher than the highest value that the receiver recognizes as being Valid and functionally compatible with the highest speed that the receiver supports.",
+          "values": {
+            "000b": "[USB2] only, no SuperSpeed support",
+            "001b": "[USB3] Gen1",
+            "010b": "[USB3]/[USB4] Gen2",
+            "011b": "[USB4] Gen3",
+            "100b": "[USB4] Gen4",
+            "101b..111b": "Invalid, Shall Not be used."
+          }
+        },
+        {
+          "bit_field": "4-0",
+          "name": "Port Number",
+          "static": true,
+          "description": "Unique number that unambiguously identifies each [USB-C] DFP, including DRPs, on the Device. This number is independent of the USB Port number. This field is Optional and Should be set to 0 when not used."
+        }
+      ]
+    },
+    {
+      "name": "DFP VDO (v1.2)",
+      "table": "6.44",
+      "width": 32,
+      "source_page": 168,
+      "fields": [
+        {
+          "bit_field": "31-29",
+          "name": "DFP VDO Version",
+          "static": true,
+          "description": "Version Number of the VDO (not this specification Version). This field indicates the expected content for the DFP VDO.",
+          "values": {
+            "000b": "Deprecated, Version 1.0",
+            "001b": "Deprecated, Version 1.1",
+            "010b": "Version 1.2",
+            "011b..111b": "Invalid, Shall Not be used."
+          }
+        },
+        {
+          "bit_field": "28-27",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "26-26",
+          "name": "USB4 Host Capability",
+          "static": true,
+          "description": "DFP's Capability when operating as a PDUSB Host. Power Bricks and PDUSB Hubs Shall set to zero.",
+          "values": {
+            "0b": "Host is not [USB4] capable",
+            "1b": "Host is [USB4] capable"
+          }
+        },
+        {
+          "bit_field": "25-25",
+          "name": "USB 3.2 Host Capability",
+          "static": true,
+          "description": "DFP's Capability when operating as a PDUSB Host. Power Bricks and PDUSB Hubs Shall set to zero.",
+          "values": {
+            "0b": "Host is not [USB3] capable.",
+            "1b": "Host is [USB3] capable."
+          }
+        },
+        {
+          "bit_field": "24-24",
+          "name": "USB 2.0 Host Capability",
+          "static": true,
+          "description": "DFP's Capability when operating as a PDUSB Host. Power Bricks and PDUSB Hubs Shall set to zero.",
+          "values": {
+            "0b": "Host is not [USB2] capable.",
+            "1b": "Host is [USB2] capable."
+          }
+        },
+        {
+          "bit_field": "23-22",
+          "name": "Connector Type (Legacy)",
+          "static": true,
+          "description": "Same as v1.3. Please refer to DFP VDO (Table 6.43)"
+        },
+        {
+          "bit_field": "21-5",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "4-0",
+          "name": "Port Number",
+          "static": true,
+          "description": "Same as v1.3. Please refer to DFP VDO (Table 6.43)"
+        }
+      ]
+    },
+    {
+      "name": "AMA VDO (Legacy)",
+      "table": "6.53",
+      "width": 32,
+      "source_page": 179,
+      "fields": [
+        {
+          "bit_field": "31-28",
+          "name": "Hardware Version",
+          "static": true,
+          "values": {
+            "0000b..1111b": "HW Version assigned by the VID owner."
+          }
+        },
+        {
+          "bit_field": "27-24",
+          "name": "Firmware Version",
+          "static": true,
+          "values": {
+            "0000b..1111b": "FW Version assigned by the VID owner."
+          }
+        },
+        {
+          "bit_field": "23-21",
+          "name": "AMA VDO Version",
+          "static": true,
+          "description": "Version Number of the VDO (not this specification Version). This field indicates the expected content for the AMA VDO.",
+          "values": {
+            "000b": "Version 1.0",
+            "001b..111b": "Invalid, Shall Not be used."
+          }
+        },
+        {
+          "bit_field": "20-8",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "7-5",
+          "name": "VCONN Power",
+          "static": true,
+          "description": "When the VCONN Required field is set to \"Yes\" the VCONN Power Field indicates the VCONN power needed by the AMA for full functionality: When the VCONN Required field is set to \"No\" the VCONN Power field is Reserved and Shall be set to zero.",
+          "values": {
+            "000b": "1W",
+            "001b": "1.5W",
+            "010b": "2W",
+            "011b": "3W",
+            "100b": "4W",
+            "101b": "5W",
+            "110b": "6W",
+            "111b": "Invalid, Shall Not be used."
+          }
+        },
+        {
+          "bit_field": "4-4",
+          "name": "VCONN Required",
+          "static": true,
+          "description": "Indicates whether the AMA requires VCONN in order to Function.",
+          "values": {
+            "0b": "No",
+            "1b": "Yes"
+          }
+        },
+        {
+          "bit_field": "3-3",
+          "name": "VBUS Required",
+          "static": true,
+          "description": "Indicates whether the AMA requires VBUS in order to function.",
+          "values": {
+            "0b": "No",
+            "1b": "Yes"
+          }
+        },
+        {
+          "bit_field": "2-0",
+          "name": "USB Highest Speed",
+          "static": true,
+          "description": "Port's highest speed capability.",
+          "values": {
+            "000b": "[USB2] only, no SuperSpeed support",
+            "001b": "[USB3] Gen1 and USB 2.0",
+            "010b": "[USB3]/[USB4] Gen2, Gen1, and USB 2.0",
+            "011b": "[USB2] billboard only",
+            "100b..111b": "Invalid, Shall Not be used."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Source Capabilities Extended Data Block",
+      "table": "6.59",
+      "width": 200,
+      "source_page": 185,
+      "aliases": [
+        "SCEDB"
+      ],
+      "fields": [
+        {
+          "bit_field": "15-0",
+          "byte_field": "1-0",
+          "name": "VID",
+          "static": true,
+          "description": "Vendor ID (See Section 6.1.5)."
+        },
+        {
+          "bit_field": "31-16",
+          "byte_field": "3-2",
+          "name": "PID",
+          "static": true,
+          "description": "Product ID (See Section 6.1.5)."
+        },
+        {
+          "bit_field": "63-32",
+          "byte_field": "7-4",
+          "name": "XID",
+          "static": true,
+          "description": "Value provided by the USB-IF and assigned to the product by the vendor. Shall match XID field in the CertStat VDO."
+        },
+        {
+          "bit_field": "71-64",
+          "byte_field": "8-8",
+          "name": "FW Version",
+          "static": true,
+          "description": "Firmware Version number assigned by the vendor."
+        },
+        {
+          "bit_field": "79-72",
+          "byte_field": "9-9",
+          "name": "HW Version",
+          "static": true,
+          "description": "Hardware Version number assigned by the vendor."
+        },
+        {
+          "bit_field": "87-80",
+          "byte_field": "10-10",
+          "name": "Voltage Regulation",
+          "static": true,
+          "subfields": [
+            {
+              "bit_field": "81-80",
+              "values": {
+                "00b": "150mA/μs Load Step (default)",
+                "01b": "500mA/μs Load Step",
+                "10b..11b": "Invalid, receiver Shall assume default"
+              }
+            },
+            {
+              "bit_field": "82-82",
+              "values": {
+                "0b": "25% IoC (default)",
+                "1b": "90% IoC"
+              }
+            },
+            {
+              "bit_field": "87-83",
+              "description": "Reserved, receiver Shall ignore these bits."
+            }
+          ]
+        },
+        {
+          "bit_field": "95-88",
+          "byte_field": "11-11",
+          "name": "Holdup Time",
+          "static": true,
+          "description": "Note: A value of at least 3ms Should be used (see Section 4.1.8.3).",
+          "values": {
+            "0": "feature not supported",
+            "1..255": "Output will stay with regulated limits for this number of milliseconds after removal of the AC from the input."
+          }
+        },
+        {
+          "bit_field": "103-96",
+          "byte_field": "12-12",
+          "name": "Compliance",
+          "static": true,
+          "subfields": [
+            {
+              "bit_field": "98-96",
+              "values": {
+                "xx1b": "Indicates LPS compliance",
+                "x1xb": "Indicates PS1 compliance",
+                "1xxb": "Indicates PS2 compliance"
+              }
+            },
+            {
+              "bit_field": "103-99",
+              "description": "Reserved, receiver Shall ignore these bits"
+            }
+          ]
+        },
+        {
+          "bit_field": "111-104",
+          "byte_field": "13-13",
+          "name": "Touch Current",
+          "static": true,
+          "subfields": [
+            {
+              "bit_field": "106-104",
+              "values": {
+                "xx1b": "Indicates low touch current External Power Supply (EPS)",
+                "x1xb": "Indicates ground pin supported",
+                "1xxb": "Indicates ground pin intended for protective earth"
+              }
+            },
+            {
+              "bit_field": "111-107",
+              "description": "Reserved, receiver Shall ignore these bits."
+            }
+          ]
+        },
+        {
+          "bit_field": "127-112",
+          "byte_field": "15-14",
+          "name": "Peak Current 1",
+          "static": true,
+          "subfields": [
+            {
+              "bit_field": "116-112",
+              "name": "Percent Overload",
+              "values": {
+                "0..25": "Percent overload in 10% increments",
+                "26..31": "Invalid, receiver Shall treat as 25"
+              }
+            },
+            {
+              "bit_field": "122-117",
+              "name": "Overload Period",
+              "values": {
+                "0..63": "Period in 20ms increments"
+              }
+            },
+            {
+              "bit_field": "126-123",
+              "name": "Duty Cycle",
+              "values": {
+                "0..31": "Duty cycle in 5% increments"
+              }
+            },
+            {
+              "bit_field": "127-127",
+              "name": "VBUS Droop",
+              "values": {
+                "0b": "VBUS is provided in the range of vSrcNew when overload conditions occur",
+                "1b": "VBUS may droop an additional 5% during overload conditions"
+              }
+            }
+          ]
+        },
+        {
+          "bit_field": "143-128",
+          "byte_field": "17-16",
+          "name": "Peak Current 2",
+          "static": true,
+          "description": "See Peak Current 1"
+        },
+        {
+          "bit_field": "159-144",
+          "byte_field": "19-18",
+          "name": "Peak Current 3",
+          "static": true,
+          "description": "See Peak Current 1"
+        },
+        {
+          "bit_field": "167-160",
+          "byte_field": "20-20",
+          "name": "Touch Temp",
+          "static": true,
+          "description": "Indicates the IEC standard used to determine the surface temperature of the Source's enclosure. Safety limits for the Source's touch temperature are set in applicable product safety standards (e.g., [IEC 60950-1] or [IEC 62368-1]). The Source May report when its touch temperature performance conforms to the TS1 or TS2 limits described in [IEC 62368-1]. All other values Invalid, receiver Shall assume default.",
+          "values": {
+            "0": "[IEC 60950-1] (default)",
+            "1": "[IEC 62368-1] TS1",
+            "2": "[IEC 62368-1] TS2"
+          }
+        },
+        {
+          "bit_field": "175-168",
+          "byte_field": "21-21",
+          "name": "Source Inputs",
+          "static": false,
+          "subfields": [
+            {
+              "bit_field": "168-168",
+              "values": {
+                "0b": "No External Supply present",
+                "1b": "External Supply present"
+              }
+            },
+            {
+              "bit_field": "169-169",
+              "description": "Bit 1 Shall be Reserved, receiver Shall ignore this bit if Bit 0 is set to 0b.",
+              "values": {
+                "0b": "External Supply is constrained.",
+                "1b": "External Supply is unconstrained"
+              }
+            },
+            {
+              "bit_field": "170-170",
+              "values": {
+                "0b": "No internal Battery present",
+                "1b": "Internal Battery present"
+              }
+            },
+            {
+              "bit_field": "175-171",
+              "description": "Reserved, receiver Shall ignore these bits."
+            }
+          ]
+        },
+        {
+          "bit_field": "183-176",
+          "byte_field": "22-22",
+          "name": "Number of Batteries/Battery Slots",
+          "static": true,
+          "description": "This Field Shall match that reported in the Battery Info field of the Sink_Capabilities_Extended Message. The number assigned to a given Battery Slot Shall Not change between Attach and Detach.",
+          "subfields": [
+            {
+              "bit_field": "179-176",
+              "values": {
+                "0..4": "Count of Fixed Batteries",
+                "5..15": "Invalid, receiver Shall assume 0 (no fixed batteries)."
+              }
+            },
+            {
+              "bit_field": "183-180",
+              "values": {
+                "0..4": "Count of Hot Swappable Battery Slots",
+                "5..15": "Invalid, receiver Shall assume 0 (no hot swappable batteries)."
+              }
+            }
+          ]
+        },
+        {
+          "bit_field": "191-184",
+          "byte_field": "23-23",
+          "name": "SPR Source PDP Rating",
+          "static": true,
+          "values": {
+            "0..100": "PDP Rating of the Port operating in SPR Mode, in watts",
+            "101..255": "Invalid, receiver Shall ignore this field."
+          }
+        },
+        {
+          "bit_field": "199-192",
+          "byte_field": "24-24",
+          "name": "EPR Source PDP Rating",
+          "static": true,
+          "description": "An SPR Source Shall set this field to 0.",
+          "values": {
+            "0..240": "PDP Rating of the Port operating in EPR Mode, in watts",
+            "241..255": "Invalid, receiver Shall ignore this field."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Battery Capability Data Block",
+      "table": "6.64",
+      "width": 72,
+      "source_page": 194,
+      "aliases": [
+        "BCDB"
+      ],
+      "fields": [
+        {
+          "bit_field": "15-0",
+          "byte_field": "1-0",
+          "name": "VID",
+          "static": false,
+          "description": "Vendor ID associated with the Battery manufacturer (see Section 6.1.5)"
+        },
+        {
+          "bit_field": "31-16",
+          "byte_field": "3-2",
+          "name": "PID",
+          "static": false,
+          "description": "Product ID (See Section 6.1.5)"
+        },
+        {
+          "bit_field": "47-32",
+          "byte_field": "5-4",
+          "name": "Battery Design Capacity",
+          "static": false,
+          "values": {
+            "0000h": "Battery not present",
+            "0001h..FFFEh": "Battery's Design capacity in 0.1 WH",
+            "FFFFh": "Design capacity is unknown."
+          }
+        },
+        {
+          "bit_field": "63-48",
+          "byte_field": "7-6",
+          "name": "Battery Last Full Charge Capacity",
+          "static": false,
+          "values": {
+            "0000h": "Battery not present",
+            "0001h..FFFEh": "Battery's last full charge capacity in 0.1 WH",
+            "FFFFh": "Last full charge capacity is unknown."
+          }
+        },
+        {
+          "bit_field": "71-64",
+          "byte_field": "8-8",
+          "name": "Battery Type",
+          "static": false,
+          "subfields": [
+            {
+              "bit_field": "64-64",
+              "values": {
+                "1b": "Invalid Battery Reference."
+              }
+            },
+            {
+              "bit_field": "71-65",
+              "description": "Reserved, receiver Shall ignore these bits."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "PPS Status Data Block",
+      "table": "6.67",
+      "width": 32,
+      "source_page": 197,
+      "aliases": [
+        "PPSSDB"
+      ],
+      "fields": [
+        {
+          "bit_field": "15-0",
+          "byte_field": "1-0",
+          "name": "Output Voltage",
+          "static": false,
+          "description": "The Output Voltage field Shall return the Source's output voltage at the time of the Request. The output voltage is measured either at the Source's receptacle or, if the Source has a captive cable, where the voltage is applied to the cable. The measurement accuracy Shall be +/-3% rounded to the nearest 20mV in PPS Mode.",
+          "values": {
+            "0000h..FFFEh": "Source's output voltage in 20mV units",
+            "FFFFh": "Field not supported"
+          }
+        },
+        {
+          "bit_field": "23-16",
+          "byte_field": "2-2",
+          "name": "Output Current",
+          "static": false,
+          "description": "The Output Current field Shall return the Source's output current at the time of the Request measured at the Source's receptacle. The measurement accuracy Shall be +/-150mA.",
+          "values": {
+            "00h..FEh": "Source's output current in 50mA units.",
+            "FFh": "Field not supported."
+          }
+        },
+        {
+          "bit_field": "31-24",
+          "byte_field": "3-3",
+          "name": "Real Time Flags",
+          "static": false,
+          "subfields": [
+            {
+              "bit_field": "24-24",
+              "description": "Reserved, receiver Shall ignore this bit"
+            },
+            {
+              "bit_field": "26-25",
+              "name": "Present Temperature Flag (PTF)",
+              "values": {
+                "00b": "Not Supported",
+                "01b": "Normal",
+                "10b": "Warning",
+                "11b": "Over-temperature"
+              }
+            },
+            {
+              "bit_field": "27-27",
+              "name": "Operating Mode Flag (OMF)",
+              "description": "Shall be set to 0 when not operating in PPS Mode. Shall match the Status Message field Event Flags - Bit 4.",
+              "values": {
+                "0b": "Constant Voltage (CV) Mode",
+                "1b": "Current Limit (CL) Mode"
+              }
+            },
+            {
+              "bit_field": "31-28",
+              "description": "Reserved, receiver Shall ignore these bits"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Sink Capabilities Extended Data Block",
+      "table": "6.70",
+      "width": 192,
+      "source_page": 199,
+      "aliases": [
+        "SKEDB"
+      ],
+      "fields": [
+        {
+          "bit_field": "15-0",
+          "byte_field": "1-0",
+          "name": "VID",
+          "static": true,
+          "description": "Vendor ID (see Section 6.1.5)"
+        },
+        {
+          "bit_field": "31-16",
+          "byte_field": "3-2",
+          "name": "PID",
+          "static": true,
+          "description": "Product ID (see Section 6.1.5)"
+        },
+        {
+          "bit_field": "63-32",
+          "byte_field": "7-4",
+          "name": "XID",
+          "static": true,
+          "description": "Value provided by the USB-IF and assigned to the product by the vendor. Shall match XID field in the CertStat VDO."
+        },
+        {
+          "bit_field": "71-64",
+          "byte_field": "8-8",
+          "name": "FW Version",
+          "static": true,
+          "description": "Firmware Version number assigned by the vendor."
+        },
+        {
+          "bit_field": "79-72",
+          "byte_field": "9-9",
+          "name": "HW Version",
+          "static": true,
+          "description": "Hardware Version number assigned by the vendor."
+        },
+        {
+          "bit_field": "87-80",
+          "byte_field": "10-10",
+          "name": "SKEDB Version",
+          "static": true,
+          "description": "Version of this Message format (not specification Version)",
+          "values": {
+            "0": "Invalid, receiver Shall ignore Message.",
+            "1": "Version 1.0",
+            "2..255": "Invalid, receiver Shall ignore Message."
+          }
+        },
+        {
+          "bit_field": "95-88",
+          "byte_field": "11-11",
+          "name": "Load Step",
+          "static": true,
+          "subfields": [
+            {
+              "bit_field": "89-88",
+              "values": {
+                "00b": "150mA/μs Load Step (default)",
+                "01b": "500mA/μs Load Step",
+                "10b..11b": "Invalid, receiver Shall assume default."
+              }
+            },
+            {
+              "bit_field": "95-90",
+              "description": "Reserved, receiver Shall ignore these bits."
+            }
+          ]
+        },
+        {
+          "bit_field": "111-96",
+          "byte_field": "13-12",
+          "name": "Sink Load Characteristics",
+          "static": true,
+          "description": "Preferred load characteristics of the Sink. Operation Shall Not exceed Capabilities reported in the Source_Capabilities_Extended Message.",
+          "subfields": [
+            {
+              "bit_field": "100-96",
+              "values": {
+                "0..25": "Percent overload in 10% increments",
+                "26..31": "Invalid, receiver Shall treat as 25"
+              }
+            },
+            {
+              "bit_field": "106-101",
+              "values": {
+                "0..63": "Overload period in 20ms increments. Receiver Should Ignore if Bits 4..0 are 00000b."
+              }
+            },
+            {
+              "bit_field": "110-107",
+              "values": {
+                "0..31": "Duty cycle in 5% increments. Receiver Should Ignore if Bits 4..0 are 00000b."
+              }
+            },
+            {
+              "bit_field": "111-111",
+              "values": {
+                "0b": "VBUS droop is not tolerated.",
+                "1b": "Sink can tolerate VBUS droop of an additional 5% during overload conditions."
+              }
+            }
+          ]
+        },
+        {
+          "bit_field": "119-112",
+          "byte_field": "14-14",
+          "name": "Compliance",
+          "static": true,
+          "subfields": [
+            {
+              "bit_field": "114-112",
+              "values": {
+                "xx1b": "Indicates LPS compliance",
+                "x1xb": "Indicates PS1 compliance",
+                "1xxb": "Indicates PS2 compliance"
+              }
+            },
+            {
+              "bit_field": "119-115",
+              "description": "Reserved, receiver Shall ignore these bits."
+            }
+          ]
+        },
+        {
+          "bit_field": "127-120",
+          "byte_field": "15-15",
+          "name": "Touch Temp",
+          "static": true,
+          "description": "Reports the IEC standard used to determine the surface temperature of the Sink's enclosure. Safety limits for the Sink's touch temperature are set in applicable product safety standards (e.g., [IEC 60950-1] or [IEC 62368-1]). The Sink May report when its touch temperature performance conforms to the TS1 or TS2 limits described in [IEC 62368-1].",
+          "values": {
+            "0": "No applicable standard",
+            "1": "[IEC 60950-1] (default)",
+            "2": "[IEC 62368-1] TS1",
+            "3": "[IEC 62368-1] TS2",
+            "4..255": "Invalid, receiver Shall assume default."
+          }
+        },
+        {
+          "bit_field": "135-128",
+          "byte_field": "16-16",
+          "name": "Battery Info",
+          "static": true,
+          "description": "This Field Shall match that reported in the Number of Batteries/Battery Slots field of the Source_Capabilities_Extended Message.",
+          "subfields": [
+            {
+              "bit_field": "131-128",
+              "values": {
+                "0..4": "Count of Fixed Batteries",
+                "5..15": "Invalid, receiver Shall assume 0 (no fixed batteries)."
+              }
+            },
+            {
+              "bit_field": "135-132",
+              "values": {
+                "0..4": "Count of Hot Swappable Battery Slots",
+                "5..15": "Invalid, receiver Shall assume 0 (no hot swappable batteries)."
+              }
+            }
+          ]
+        },
+        {
+          "bit_field": "143-136",
+          "byte_field": "17-17",
+          "name": "Sink Modes",
+          "static": true,
+          "values": {
+            "x1xxxxxxb": "VCONN powered accessory",
+            "xx1xxxxxb": "AVS supported",
+            "xxx1xxxxb": "Battery essentially unlimited",
+            "xxxx1xxxb": "Battery powered",
+            "xxxxx1xxb": "AC Supply powered",
+            "xxxxxx1xb": "VBUS powered",
+            "xxxxxxx1b": "PPS charging supported."
+          }
+        },
+        {
+          "bit_field": "151-144",
+          "byte_field": "18-18",
+          "name": "SPR Sink Minimum PDP",
+          "static": true,
+          "description": "See Minimum PDP for more details.",
+          "values": {
+            "0..100": "Minimum PDP of the Port operating in SPR Mode, in watts",
+            "101..255": "Invalid, receiver Shall ignore this field."
+          }
+        },
+        {
+          "bit_field": "159-152",
+          "byte_field": "19-19",
+          "name": "SPR Sink Operational PDP",
+          "static": true,
+          "description": "See Operational PDP for more details.",
+          "values": {
+            "0..100": "Operational PDP of the Port operating in SPR Mode, in watts",
+            "101..255": "Invalid, receiver Shall ignore this field."
+          }
+        },
+        {
+          "bit_field": "167-160",
+          "byte_field": "20-20",
+          "name": "SPR Sink Maximum PDP",
+          "static": true,
+          "description": "See Maximum PDP for more details.",
+          "values": {
+            "0..100": "Maximum PDP of the Port operating in SPR Mode, in watts",
+            "101..255": "Invalid, receiver Shall ignore this field."
+          }
+        },
+        {
+          "bit_field": "175-168",
+          "byte_field": "21-21",
+          "name": "EPR Sink Minimum PDP",
+          "static": true,
+          "description": "See Minimum PDP for more details.",
+          "values": {
+            "0..240": "Minimum PDP of the Port operating in EPR Mode, in watts",
+            "241..255": "Invalid, receiver Shall ignore this field."
+          }
+        },
+        {
+          "bit_field": "183-176",
+          "byte_field": "22-22",
+          "name": "EPR Sink Operational PDP",
+          "static": true,
+          "description": "See Operational PDP for more details.",
+          "values": {
+            "0..240": "Operational PDP of the Port operating in EPR Mode, in watts",
+            "241..255": "Invalid, receiver Shall ignore this field."
+          }
+        },
+        {
+          "bit_field": "191-184",
+          "byte_field": "23-23",
+          "name": "EPR Sink Maximum PDP",
+          "static": true,
+          "description": "See Maximum PDP for more details.",
+          "values": {
+            "0..240": "Maximum PDP of the Port operating in EPR Mode, in watts",
+            "241..255": "Invalid, receiver Shall ignore this field."
+          }
+        }
+      ]
+    }
+  ]
+}

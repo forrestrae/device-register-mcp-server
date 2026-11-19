@@ -9,13 +9,18 @@
       "mcp__bq25798-docs__search_register",
       "mcp__bq25798-docs__explain_bitfield",
       "mcp__bq25798-docs__get_register",
-      "mcp__bq25798-docs__list_registers"
+      "mcp__bq25798-docs__list_registers",
+      "mcp__usb-pd-docs__search_register",
+      "mcp__usb-pd-docs__explain_bitfield",
+      "mcp__usb-pd-docs__get_register",
+      "mcp__usb-pd-docs__list_registers"
     ],
     "deny": []
   },
   "enabledMcpjsonServers": [
     "tps25751-docs",
-    "bq25798-docs"
+    "bq25798-docs",
+    "usb-pd-docs"
   ],
   "plansDirectory": "./docs/plans"
 }

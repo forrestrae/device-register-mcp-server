@@ -1,0 +1,281 @@
+{
+  "issues": [
+    {
+      "id": "6.59-values-127-112",
+      "document": "USB_PD_R3.3_V1.0",
+      "page": 186,
+      "register": "6.59",
+      "bits": "127-112",
+      "check": "values",
+      "severity": "S2-Major",
+      "summary": "Table 6.59 Peak Current 1: Duty Cycle sub-field is 4 bits wide but lists values 0..31",
+      "description": "Table 6.59, Source Capabilities Extended Data Block, bytes 15..14, Peak Current 1, page 186. The Duty Cycle sub-field is given as \"Bits 14..11\", which is 4 bits wide and can hold 0 to 15, but its value list reads \"0..31 - Duty cycle in 5% increments\", which needs 5 bits. Please confirm whether the field is meant to be 5 bits wide (and which bits it then uses) or the value range is meant to end at 15. Peak Current 2 and Peak Current 3 refer back to Peak Current 1.",
+      "status": "open",
+      "evidence": [
+        {
+          "page": 186,
+          "text": "Bits 14..11: Duty Cycle"
+        },
+        {
+          "page": 186,
+          "text": "0..31 - Duty cycle in 5% increments"
+        }
+      ]
+    },
+    {
+      "id": "6.70-values-111-96",
+      "document": "USB_PD_R3.3_V1.0",
+      "page": 199,
+      "register": "6.70",
+      "bits": "111-96",
+      "check": "values",
+      "severity": "S2-Major",
+      "summary": "Table 6.70 Sink Load Characteristics: bits 14..11 are 4 bits wide but list values 0..31",
+      "description": "Table 6.70, Sink Capabilities Extended Data Block, bytes 13..12, Sink Load Characteristics, page 199. The duty cycle sub-field is given as \"Bits 14..11\", which is 4 bits wide and can hold 0 to 15, but its value list reads \"0..31 - Duty cycle in 5% increments\", which needs 5 bits. Please confirm whether the field is meant to be 5 bits wide (and which bits it then uses) or the value range is meant to end at 15. Table 6.59 Peak Current 1 has the same inconsistency.",
+      "status": "open",
+      "evidence": [
+        {
+          "page": 199,
+          "text": "Bits 14..11:"
+        },
+        {
+          "page": 199,
+          "text": "0..31 - Duty cycle in 5% increments."
+        }
+      ]
+    },
+    {
+      "id": "6.40-AMA-wording",
+      "document": "USB_PD_R3.3_V1.0",
+      "page": 164,
+      "register": "6.40",
+      "check": "text",
+      "severity": "S3-Minor",
+      "summary": "Table 6.40 UFP VDO (v1.3): VCONN Power and VCONN Required describe \"the AMA\"",
+      "description": "Table 6.40, UFP VDO (v1.3), page 164. The descriptions of bits 10..8 (VCONN Power) and bit 7 (VCONN Required) say that the field gives the VCONN power needed \"by the AMA\" and that it indicates whether \"the AMA\" requires VCONN, although the table defines the UFP VDO. The text appears to be carried over from the AMA VDO (Legacy), Table 6.53, where bits 7..5 and bit 4 carry the same wording. Please confirm whether these should read UFP.",
+      "evidence": [
+        {
+          "page": 164,
+          "text": "Field indicates the VCONN power needed by the AMA for full function-"
+        },
+        {
+          "page": 164,
+          "text": "Indicates whether the AMA requires VCONN in order to Function."
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "6.40-VBUS-Required-polarity",
+      "document": "USB_PD_R3.3_V1.0",
+      "page": [
+        164,
+        179
+      ],
+      "register": "6.40",
+      "bits": "6-6",
+      "check": "text",
+      "severity": "S3-Minor",
+      "summary": "Table 6.40 UFP VDO (v1.3) VBUS Required encodes 0b as Yes; Table 6.53 AMA VDO (Legacy) encodes 0b as No",
+      "description": "Table 6.40, UFP VDO (v1.3), page 164, bit 6 VBUS Required lists \"0b - Yes\" and \"1b - No\". Table 6.53, AMA VDO (Legacy), page 179, bit 3 VBUS Required lists \"0b - No\" and \"1b - Yes\". The two fields have the same name and the same description, but opposite encodings. This may be intentional, for example to keep the polarity of earlier revisions. Please confirm whether the inversion in Table 6.40 is intended.",
+      "evidence": [
+        {
+          "page": 164,
+          "text": "Indicates whether the AMA requires VBUS in order to function."
+        },
+        {
+          "page": 164,
+          "text": "0b - Yes"
+        },
+        {
+          "page": 179,
+          "text": "Indicates whether the AMA requires VBUS in order to function."
+        },
+        {
+          "page": 179,
+          "text": "0b - No"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "6.34-product-type-111b",
+      "document": "USB_PD_R3.3_V1.0",
+      "page": 159,
+      "register": "6.34",
+      "bits": "29-27",
+      "check": "text",
+      "severity": "S3-Minor",
+      "summary": "Table 6.34 ID Header VDO: Product Type 111b reads \"Invalid, Shall Not be use\"",
+      "description": "Table 6.34, ID Header VDO, page 159, bits 29..27 Product Type (UFP/Cable Plug/VPD), SOP' list. The entry for 111b reads \"Invalid, Shall Not be use\", which should read \"Shall Not be used\". The other invalid entries of this field and of bits 25..23 read \"Invalid; receiver Should ignore this field\", so one field tells the sender not to use the code and the others tell the receiver to ignore it. Please also confirm which wording is intended.",
+      "evidence": [
+        {
+          "page": 159,
+          "text": "111b - Invalid, Shall Not be use"
+        },
+        {
+          "page": 159,
+          "text": "101b - Invalid; receiver Should ignore this field"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "6.70-sink-modes-bit7",
+      "document": "USB_PD_R3.3_V1.0",
+      "page": 200,
+      "register": "6.70",
+      "bits": "143-136",
+      "check": "text",
+      "severity": "S3-Minor",
+      "summary": "Table 6.70 SKEDB byte 17 Sink Modes lists bits 0 to 6 and leaves bit 7 undefined",
+      "description": "Table 6.70, Sink Capabilities Extended Data Block, byte 17 Sink Modes, page 200. The value list defines bits 0 to 6 (\"x1xxxxxxb\" through \"xxxxxxx1b\") and says nothing about bit 7. Other bytes of this table say whether unused bits are reserved. Please confirm whether bit 7 is reserved and add the statement.",
+      "evidence": [
+        {
+          "page": 200,
+          "text": "x1xxxxxxb - VCONN powered accessory"
+        },
+        {
+          "page": 200,
+          "text": "xxxxxxx1b - PPS charging supported."
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "6.4.10-header-text",
+      "document": "USB_PD_R3.3_V1.0",
+      "page": 153,
+      "check": "text",
+      "severity": "S3-Minor",
+      "summary": "Section 6.4.10 opening sentence contains table header text",
+      "description": "Section 6.4.10, Source_Info Message, page 153. The first sentence reads \"Used to convey the overall Capabilities of a Port to act as a Source Bit(s) Field Name Static Description.\" The words \"Bit(s) Field Name Static Description\" are the column headings of a table and do not belong in the sentence. They look like a table header that was merged into the text during document production. Please remove them.",
+      "evidence": [
+        {
+          "page": 153,
+          "text": "Port to act as a Source Bit(s) Field Name Static Description."
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "6.59-6.70-touch-temp-encoding",
+      "document": "USB_PD_R3.3_V1.0",
+      "page": [
+        187,
+        200
+      ],
+      "register": "6.70",
+      "bits": "127-120",
+      "check": "text",
+      "severity": "S3-Minor",
+      "summary": "Touch Temp is encoded differently in Table 6.59 (SCEDB) and Table 6.70 (SKEDB)",
+      "description": "Table 6.59, Source Capabilities Extended Data Block, byte 20 Touch Temp, page 187, lists \"0 - [IEC 60950-1] (default)\", \"1 - [IEC 62368-1] TS1\" and \"2 - [IEC 62368-1] TS2\". Table 6.70, Sink Capabilities Extended Data Block, byte 15 Touch Temp, page 200, lists \"0 - No applicable standard\", \"1 - [IEC 60950-1] (default)\", \"2 - [IEC 62368-1] TS1\" and \"3 - [IEC 62368-1] TS2\". The two fields have the same name and purpose but the same value means a different standard in each, and the Source field has no code for \"No applicable standard\". Please confirm whether the difference is intended. If it is, a note in both tables would keep implementations from sharing one decoder.",
+      "status": "open",
+      "evidence": [
+        {
+          "page": 187,
+          "text": "0 - [IEC 60950-1] (default)"
+        },
+        {
+          "page": 187,
+          "text": "1 - [IEC 62368-1] TS1"
+        },
+        {
+          "page": 200,
+          "text": "0 - No applicable standard"
+        },
+        {
+          "page": 200,
+          "text": "1 - [IEC 60950-1] (default)"
+        }
+      ]
+    },
+    {
+      "id": "6.64-battery-type-0b",
+      "document": "USB_PD_R3.3_V1.0",
+      "page": 194,
+      "register": "6.64",
+      "bits": "71-64",
+      "check": "text",
+      "severity": "S3-Minor",
+      "summary": "Table 6.64 BCDB Battery Type bit 0 defines only 1b - Invalid Battery Reference",
+      "description": "Table 6.64, Battery Capability Data Block, byte 8 Battery Type, page 194. Bit 0 lists only \"1b - Invalid Battery Reference.\" and gives no meaning for 0b. The field is named Battery Type, but the only defined bit reports whether the battery reference was valid, not a battery type. Please define 0b (presumably a valid battery reference) and confirm whether the field name or the bit description is intended.",
+      "status": "open",
+      "evidence": [
+        {
+          "page": 194,
+          "text": "8 Battery Type No Bit 0:"
+        },
+        {
+          "page": 194,
+          "text": "1b - Invalid Battery Reference."
+        }
+      ]
+    },
+    {
+      "id": "6.59-holdup-time-with",
+      "document": "USB_PD_R3.3_V1.0",
+      "page": 186,
+      "register": "6.59",
+      "bits": "95-88",
+      "check": "text",
+      "severity": "S3-Minor",
+      "summary": "Table 6.59 Holdup Time reads \"stay with regulated limits\" instead of \"within\"",
+      "description": "Table 6.59, Source Capabilities Extended Data Block, byte 11 Holdup Time, page 186. The value description reads \"Output will stay with regulated limits for this number of milliseconds\". It should read \"stay within regulated limits\".",
+      "status": "open",
+      "evidence": [
+        {
+          "page": 186,
+          "text": "1..255 - Output will stay with regulated limits for this number of millisec-"
+        }
+      ]
+    },
+    {
+      "id": "6.43-usb-highest-speed-eg",
+      "document": "USB_PD_R3.3_V1.0",
+      "page": 167,
+      "register": "6.43",
+      "bits": "7-5",
+      "check": "text",
+      "severity": "S3-Minor",
+      "summary": "Table 6.43 DFP VDO (v1.3) USB Highest Speed uses \"e.g.\" where \"i.e.\" is meant",
+      "description": "Table 6.43, DFP VDO (v1.3), bits 7..5 USB Highest Speed, page 167. The text reads \"If no USB capability is supported by the DFP, (e.g. DFP [USB4], [USB3], and [USB2] Capabilities are all 0)\". The parenthesis restates the condition exactly rather than giving an example, so it should read \"i.e.\". The comma before the parenthesis is also out of place.",
+      "status": "open",
+      "evidence": [
+        {
+          "page": 167,
+          "text": "If no USB capability is supported by the DFP, (e.g. DFP [USB4], [USB3],"
+        }
+      ]
+    },
+    {
+      "id": "6.24-6.64-WH-unit",
+      "document": "USB_PD_R3.3_V1.0",
+      "page": [
+        146,
+        194
+      ],
+      "register": "6.64",
+      "check": "text",
+      "severity": "S3-Minor",
+      "summary": "Tables 6.24 and 6.64 write the energy unit as \"0.1 WH\" instead of \"0.1 Wh\"",
+      "description": "Table 6.24, Battery Status Data Object, bits 31..16 Battery Present Capacity, page 146, and Table 6.64, Battery Capability Data Block, bytes 5..4 Battery Design Capacity and bytes 7..6 Battery Last Full Charge Capacity, page 194, give the unit as \"0.1 WH\". The SI symbol for watt-hour is Wh. Please change the three occurrences to \"0.1 Wh\".",
+      "status": "open",
+      "evidence": [
+        {
+          "page": 146,
+          "text": "Battery's State of Charge (SoC) in 0.1 WH increments"
+        },
+        {
+          "page": 194,
+          "text": "0001h..FFFEh - Battery's Design capacity in 0.1 WH"
+        },
+        {
+          "page": 194,
+          "text": "0001h..FFFEh - Battery's last full charge capacity in 0.1 WH"
+        }
+      ]
+    }
+  ]
+}

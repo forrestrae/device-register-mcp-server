@@ -1,0 +1,238 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "usb-pd-objects.schema.json",
+  "title": "USB Power Delivery Specification Data Objects",
+  "description": "Schema for the data objects a specification defines: fixed-layout objects and data blocks identified by table number. Unlike a device register, a data object has no offset or reset, and its fields have no access type or reset.",
+  "type": "object",
+  "required": [
+    "document",
+    "registers"
+  ],
+  "properties": {
+    "document": {
+      "$ref": "#/$defs/document"
+    },
+    "registers": {
+      "type": "array",
+      "description": "The specification's data objects. The key is named 'registers' so the server and tools read devices and specifications alike.",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/object"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "bitRange": {
+      "type": "string",
+      "pattern": "^\\d+-\\d+$",
+      "description": "Bit range in format 'high-low', counted from bit 0 of the object."
+    },
+    "byteRange": {
+      "type": "string",
+      "pattern": "^\\d+-\\d+$",
+      "description": "Byte range in format 'high-low' as the specification numbers bytes; bytes n..m are bits 8n+7..8m."
+    },
+    "tableNumber": {
+      "type": "string",
+      "pattern": "^[0-9A-Z]+(\\.[0-9]+)+$",
+      "description": "Table number as printed in the specification, without the word 'Table', e.g. '6.34'."
+    },
+    "values": {
+      "type": "object",
+      "description": "Enumerated values and their meanings. Keys are binary ('000b'), binary masks with x for any bit ('1xxb'), hex ('00FFh'), decimal ('0'), or an inclusive range 'A..B' of binary, hex, or decimal values.",
+      "minProperties": 1,
+      "patternProperties": {
+        "^([01x]+b|[0-9A-Fa-f]+h|[0-9]+|[01]+b\\.\\.[01]+b|[0-9A-Fa-f]+h\\.\\.[0-9A-Fa-f]+h|[0-9]+\\.\\.[0-9]+)$": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "object": {
+      "type": "object",
+      "required": [
+        "name",
+        "table",
+        "width",
+        "source_page",
+        "fields"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Data object name from the table title."
+        },
+        "table": {
+          "$ref": "#/$defs/tableNumber"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096,
+          "description": "Object width in bits."
+        },
+        "source_page": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "1-based PDF page where the object's table starts."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Data object description."
+        },
+        "aliases": {
+          "type": "array",
+          "description": "Other names the specification uses for the object, such as the abbreviation in its table title.",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "fields": {
+          "type": "array",
+          "description": "The object's fields, one per table row.",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/field"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "field": {
+      "type": "object",
+      "required": [
+        "bit_field",
+        "name",
+        "static"
+      ],
+      "properties": {
+        "bit_field": {
+          "$ref": "#/$defs/bitRange"
+        },
+        "byte_field": {
+          "$ref": "#/$defs/byteRange"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Field name."
+        },
+        "static": {
+          "type": "boolean",
+          "description": "The table's Static column: true when the field does not change while the object is in use."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Field description."
+        },
+        "values": {
+          "$ref": "#/$defs/values"
+        },
+        "values_by_context": {
+          "type": "object",
+          "description": "Enumerations the specification splits by context, keyed by the context's name.",
+          "minProperties": 1,
+          "patternProperties": {
+            "^\\S(.*\\S)?$": {
+              "$ref": "#/$defs/values"
+            }
+          },
+          "additionalProperties": false
+        },
+        "subfields": {
+          "type": "array",
+          "description": "Sub-fields the specification defines inside the field's description.",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/subfield"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "subfield": {
+      "type": "object",
+      "required": [
+        "bit_field"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "description"
+          ]
+        },
+        {
+          "required": [
+            "values"
+          ]
+        }
+      ],
+      "properties": {
+        "bit_field": {
+          "$ref": "#/$defs/bitRange",
+          "description": "Bit range within the object (not within the parent field)."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Sub-field name, only where the specification names it."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Sub-field description."
+        },
+        "values": {
+          "$ref": "#/$defs/values"
+        }
+      },
+      "additionalProperties": false
+    },
+    "document": {
+      "type": "object",
+      "description": "The specification this data was extracted from.",
+      "required": [
+        "id",
+        "revision",
+        "version",
+        "date"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "description": "Document identifier including release and version, e.g. 'EXAMPLE_WIDGET_R1.2_V1.0'."
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^\\d+(\\.\\d+)*$",
+          "description": "Release number, e.g. '1.2'."
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^\\d+(\\.\\d+)*$",
+          "description": "Version of the release, e.g. '1.0'."
+        },
+        "date": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}(-\\d{2})?$",
+          "description": "Publication date as YYYY-MM-DD, or YYYY-MM when the document gives no day."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Document title."
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

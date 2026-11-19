@@ -11,6 +11,12 @@
       "command": "uv",
       "args": ["--directory", ".", "run", "server.py"],
       "env": { "DEVICE_CONFIG": "devices/bq25798/device.json" }
+    },
+    "usb-pd-docs": {
+      "type": "stdio",
+      "command": "uv",
+      "args": ["--directory", ".", "run", "server.py"],
+      "env": { "DEVICE_CONFIG": "specifications/USB_PD/specification.json" }
     }
   }
 }

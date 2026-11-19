@@ -1,0 +1,12 @@
+{
+  "kind": "specification",
+  "server_name": "usb-pd-docs",
+  "device_name": "USB PD R3.3",
+  "uri_scheme": "usbpd",
+  "description": "USB Power Delivery Specification Release 3.3, Version 1.0 (2026-10-16); data objects for the TPS25751 host interface. R3.3 V1.0 incorporates all 35 ECNs against R3.2 V1.2 per its revision history (Table A.1), so no ECN is applied separately.",
+  "registers_file": "usb_pd_objects_extracted.json",
+  "schema_file": "USB_PD-object-schema.json",
+  "document_format": "usbif",
+  "document_prefix": "USB_PD",
+  "tables": ["6.24", "6.29", "6.30", "6.34", "6.38", "6.39", "6.40", "6.41", "6.42", "6.43", "6.44", "6.53", "6.59", "6.64", "6.67", "6.70"]
+}
