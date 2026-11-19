@@ -30,6 +30,7 @@ from mcp.server.mcpserver import MCPServer
 
 # Table numbers are shared with the tools, which parse and validate the same data.
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import spec_refs  # noqa: E402
 from table_numbers import TABLE_NUMBER, table_sort_key  # noqa: E402
 
 # Configure logging to stderr to avoid interfering with stdio transport
@@ -326,6 +327,8 @@ def convert_registers_to_legacy_format(register_data: Dict[str, Any]) -> Dict[st
             "description": register.get("description", ""),
             "fields": fields,
             "field_names": [f.get("name", "") for f in raw_fields],
+            "bit_fields": [f.get("bit_field", "") for f in raw_fields],
+            "offset": register.get("offset"),
             # (parent field index, subfield name) for each named subfield; empty for devices.
             "subfield_names": [(i, s["name"]) for i, f in enumerate(raw_fields)
                                for s in f.get("subfields") or [] if s.get("name")],
@@ -433,6 +436,50 @@ REGISTERS = convert_registers_to_legacy_format(_REGISTER_DATA)
 ALIASES: Dict[str, str] = build_alias_index(REGISTERS)
 # Literature number, revision and date the register data was transcribed from.
 DOCUMENT: Dict[str, Any] | None = _REGISTER_DATA.get("document")
+
+
+
+def load_spec_links() -> spec_refs.SpecLinks | None:
+    """The specification objects this device's registers carry (spec_refs.json in the
+    device folder, beside its manifest), or None for a specification, a device without
+    the file, or a file that names data no specification serves (logged, and the device
+    is served without links)."""
+    if IS_SPECIFICATION:
+        return None
+    try:
+        return spec_refs.load(_MANIFEST_DIR, _SERVER_DIR)
+    except Exception as exc:  # a bad link file must not stop the device server
+        logger.warning("Ignoring %s: %s", _MANIFEST_DIR / spec_refs.SPEC_REFS_FILE, exc)
+        return None
+
+
+SPEC_LINKS = load_spec_links()
+
+
+def spec_block(reg_info: Dict[str, Any], indexes: List[int] | None = None) -> str:
+    """The specification objects a device register carries, as a block ending in a blank
+    line, or '' when it carries none. Each object line is followed by the link's note.
+    With indexes, only the objects those fields overlap."""
+    if not SPEC_LINKS or not reg_info.get("offset"):
+        return ""
+    overlapping = None if indexes is None else [reg_info["bit_fields"][i] for i in indexes]
+    lines = SPEC_LINKS.register_lines(reg_info["offset"], overlapping)
+    if not lines:
+        return ""
+    served = f", served by {SPEC_LINKS.server_name}" if SPEC_LINKS.server_name else ""
+    body = "\n".join(f"  • {line}" + (f"\n    {note}" if note else "") for line, note in lines)
+    return f"Specification ({SPEC_LINKS.document_id}{served}):\n{body}\n\n"
+
+
+def field_spec_lines(reg_info: Dict[str, Any], index: int) -> str:
+    """'Specification:' lines under one device register field, or ''."""
+    if not SPEC_LINKS or not reg_info.get("offset"):
+        return ""
+    name = reg_info["field_names"][index]
+    lines = SPEC_LINKS.field_lines(reg_info["offset"], reg_info["bit_fields"][index],
+                                   reserved=name.upper() == "RESERVED")
+    return "".join(f"\n    Specification: {line}" for line in lines)
+
 
 # A query that is a table number, optionally preceded by the word "Table": "6.34", "Table A.1".
 TABLE_QUERY_RE = re.compile(rf"^(table\s+)?({TABLE_NUMBER})$", re.IGNORECASE)
@@ -579,7 +626,7 @@ def register_resource(reg_name: str) -> str:
 
 {source_line(reg_info)}Description: {reg_info['description']}
 
-Bit Fields:
+{spec_block(reg_info)}Bit Fields:
 {fields_text}
 
 Usage in Code:
@@ -670,6 +717,7 @@ def search_register(query: str) -> str:
                 f"Width: {reg_info['width']} bits, Reset: {reg_info['reset']}\n"
                 f"{source_line(reg_info)}"
                 f"{reg_info['description']}\n\n"
+                f"{spec_block(reg_info)}"
                 f"Bit Fields:\n{fields_text}"
             )
 
@@ -740,12 +788,15 @@ def explain_bitfield(register: str, field: str) -> str:
             f"{description}\n"
             f"Matching Fields:\n{matching_text}"
         )
+    matching_text = "\n".join(f"  • {reg_info['fields'][i]}{field_spec_lines(reg_info, i)}"
+                              for i in indexes)
     return (
         f"{note}"
         f"**{key} Register — {heading}**\n\n"
         f"Register Address: {reg_info['address']}\n"
         f"{source_line(reg_info)}"
         f"Register Description: {reg_info['description']}\n\n"
+        f"{spec_block(reg_info, indexes)}"
         f"Matching Fields:\n{matching_text}"
     )
 
@@ -818,6 +869,7 @@ def get_register(name: str) -> str:
         f"Reset: {reg_info['reset']}\n"
         f"{source_line(reg_info)}"
         f"Description: {reg_info['description']}\n\n"
+        f"{spec_block(reg_info)}"
         f"Bit Fields:\n{fields_text}"
     )
 

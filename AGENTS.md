@@ -59,6 +59,7 @@ device-register-mcp-server/
   tools/
     extract_registers.py   # PDF text layer -> registers JSON (reference extraction; usbif manifests use usbif_tables.py)
     usbif_tables.py        # USB-IF specification tables -> data objects (column-aware parser)
+    spec_refs.py           # spec_refs.json -> specification links in device tool output
     validate_registers.py  # structural checks; with --pdf or --fetch, field-by-field comparison
     diff_registers.py      # summarize changes between two registers or data JSON files
     fetch_document.py      # find and download the latest revision via document_url
@@ -117,6 +118,8 @@ explain_bitfield("INTERRUPT_EVENT_FOR_I2CT_IRQ", "Liquid Detection")
   - Access type and field reset, e.g. `[R/W, reset 0h]`
   - Detailed description
   - Enumerated values (e.g., "0h = No connection", "1h = Port disabled")
+  - For a register that carries a USB PD object, where the field's bits land in it (see
+    Cross-references from devices to specifications)
 - Register names are accepted with spaces or underscores, in any case.
 - When no field contains the query, the closest field names are matched instead, so a
   search still finds fields the document misspells (revision B of the TPS25751 manual
@@ -153,6 +156,9 @@ get_register("INTERRUPT_EVENT_FOR_I2CT_IRQ")
   the `register/{reg_name}` resource) (for example `SLVUCR8B (Rev. B, 2026-08), page 19`), when
   the registers JSON records them. Cite it when a register fact goes into code or a
   debugging conclusion.
+- Specification: for a register that carries a USB PD data object (48h, 77h, 78h, 7Ah,
+  7Bh, 7Dh, 7Eh), the object, which bits of it the register holds, and a note; look the
+  object up in `usb-pd-docs`
 - If not found: list of all available register names
 
 ## Serving a specification
@@ -458,10 +464,34 @@ fields), the set of mapped registers is pinned, and every ref has exactly the ke
 the table above. The test is therefore the mechanical check of the offsets of the
 host-written registers.
 
-Tool output does not render the references yet. `get_register` and `explain_bitfield` for
-a TPS25751 register do not print a "See: USB PD R3.3 Table 6.34" line, because that
-changes existing device output and is planned as its own reviewed change. Read
-`spec_refs.json`, or query `usb-pd-docs` directly, to follow a reference.
+The device server shows the references in its tool output, through
+`tools/spec_refs.py`. `get_register`, `search_register`, and the `register/{reg_name}`
+resource print a Specification block after the description of a register that carries an
+object: the document and the server that serves it, then one line per ref with the
+register bits, the object, its bits when the register holds only part of it, and the
+ref's note. For example:
+
+```
+Specification (USB_PD_R3.3_V1.0, served by usb-pd-docs):
+  • bits 119:0 = Table 6.59 Source Capabilities Extended Data Block (SCEDB), bits 199:80
+    TPS byte 0 is SCEDB byte 10; ...
+```
+
+`explain_bitfield` prints the same block for the refs the matched fields overlap, and
+under each field a `Specification:` line naming where its bits land: the one field or
+sub-field it equals, `part of` a field it sits inside, the fields it `spans`, the whole
+object, or the candidate tables. A RESERVED field gets a line only when it covers
+specification bits that are not Reserved, marked `not carried`:
+
+```
+  • Source PDP (bits 110:104) [R/W, reset 0h]: ...
+    Specification: Table 6.59 SCEDB, part of SPR Source PDP Rating (byte 23, bits 191:184): object bits 190:184
+```
+
+Use `usb-pd-docs` for the values and descriptions of those specification fields. A
+device without `spec_refs.json` is served as before, and a file that names a
+specification or table that is not served is logged as a warning and ignored, so the
+device server still starts; `tests/test_spec_refs.py` fails on it instead.
 
 ## Maintenance
 

@@ -58,6 +58,7 @@ device-register-mcp-server/
   tools/
     extract_registers.py   # PDF text layer -> registers JSON (reference extraction)
     usbif_tables.py        # USB-IF specification tables -> data objects
+    spec_refs.py           # spec_refs.json -> specification links in device tool output
     validate_registers.py  # structural checks; with --pdf or --fetch, field-by-field comparison
     diff_registers.py      # summarize changes between two registers or data JSON files
     fetch_document.py      # find and download the latest revision via document_url
@@ -148,7 +149,9 @@ the sibling-checkout layout under a common `lib/`:
 Cite a specification fact with the source line the tool prints, for example "USB PD
 R3.3 V1.0, Table 6.67 PPS Status Data Block (PPSSDB), page 197". `devices/tps25751/spec_refs.json`
 maps TPS25751 register bits to the objects they carry, and `tests/test_spec_refs.py`
-checks that it lines up; `AGENTS.md` describes both.
+checks that it lines up. The `tps25751-docs` tools show these links: `get_register`
+names the object a register carries, and `explain_bitfield` names the specification
+field each register field's bits land on. `AGENTS.md` describes both.
 
 ## License
 
