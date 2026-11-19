@@ -238,6 +238,7 @@ The server is fully device-generic. To serve registers for a different chip:
    | `i2c_addresses` | array | List of I2C addresses as hex strings (e.g. `["0x6B"]`) |
    | `i2c_protocol` | string | Optional one-line I2C access note for the `config/i2c` resource; omit for a neutral "see datasheet" note |
    | `document_url` | string | Optional stable link to the latest source document, such as `https://www.ti.com/lit/pdf/slvucr8`; used by `tools/fetch_document.py` and `validate_registers.py --fetch`, ignored by the server |
+   | `feedback` | object | Optional channel for reporting errors in the source document, used by `tools/document_issues.py`: `{"channel": "form", "name", "url", "rules"}` or `{"channel": "email", "name", "to", "source", "rules"}`, where `rules` may set `ascii_only`, `reject_markup`, and `page_max`; a TI-format manifest without it gets TI's form, any other has no channel; ignored by the server |
 
    All fields are optional — missing keys fall back to the TPS25751 defaults.
 
@@ -399,6 +400,22 @@ those, and Severity, are pasted by hand. It also rejects text that is not plain 
 text that looks like markup such as `<...>`, and page lists over 50 characters, so the
 issue file is checked against those rules whenever it is loaded. The form has a
 CAPTCHA, so filing is manual.
+
+Where issues are reported comes from the manifest's optional `feedback` block. The
+TPS25751 and BQ25798 manifests carry TI's form, with the rules `ascii_only`,
+`reject_markup`, and `page_max` (50), and a TI-format manifest without a block gets
+the same form by default. The USB_PD specification carries a block with
+`"channel": "email"`, the address `techsup@usb.org` that page 2 of the specification
+gives for comments, and the rule `ascii_only`. For an email channel, `feedback` prints
+one plain-text email covering every selected issue: a To line, a Subject line naming
+the document and the issue count, and a numbered entry per issue with its table, pages,
+severity, summary, description, and evidence. `review` shows the address and subject
+at the top of its page. Only the rules a block names are applied, to the issue file
+whenever it is loaded. A manifest with no block and no TI default has no channel, and
+`feedback` exits 1 saying so. A block with an unknown channel or rule, or without
+`url` (form) or `to` (email), is refused with exit 2. Evidence strings are not
+subject to the rules, because they are copied exactly from the document. After sending an email, pass every id to one `reported`
+command.
 
 After filing, record it with `reported`:
 

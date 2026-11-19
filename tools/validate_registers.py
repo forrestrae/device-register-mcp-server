@@ -67,7 +67,7 @@ from typing import Any
 import jsonschema
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from document_issues import load_issues, matches, problems  # noqa: E402
+from document_issues import feedback_rules, load_issues, matches, problems  # noqa: E402
 from table_numbers import TABLE_NUMBER, table_sort_key  # noqa: E402
 # extract_registers (and pdfplumber) load only when a PDF is compared, so the
 # offline checks need nothing beyond jsonschema.
@@ -730,7 +730,7 @@ def main() -> int:
 
     report = Report()
     issues = load_issues(args.manifest)
-    for problem in problems(issues, ti_form=not usbif):
+    for problem in problems(issues, feedback_rules(manifest)):
         report.error("known-issues", "known_document_issues.json", problem)
     check_schema(data, base / manifest.get("schema_file", ""), report)
     check_structure(data, report)

@@ -25,7 +25,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from document_issues import load_issues, mark_reported, matches, problems  # noqa: E402
+from document_issues import feedback_rules, load_issues, mark_reported, matches, problems  # noqa: E402
 from validate_registers import (  # noqa: E402
     Report, apply_known_issues, check_schema, check_structure, reg_label)
 
@@ -77,8 +77,8 @@ def test_registers_json_is_clean(device):
 def test_known_issues_well_formed(device):
     manifest_path, manifest, data = device
     issues = load_issues(manifest_path)
-    # TI's feedback form rules apply only to TI documents.
-    assert not problems(issues, ti_form=manifest.get("document_format", "ti") == "ti")
+    # The text rules are those of the manifest's feedback channel.
+    assert not problems(issues, feedback_rules(manifest))
     # A register is named by its offset, a data object by its table number.
     locations = {(r.get("offset") or r.get("table", "")).upper() for r in data["registers"]}
     doc = (data.get("document") or {}).get("id")

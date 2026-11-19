@@ -25,7 +25,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from document_issues import matches, problems  # noqa: E402
+from document_issues import feedback_config, feedback_problems, feedback_rules, matches, problems  # noqa: E402
 from usbif_tables import (  # noqa: E402
     CellLine, Line, _rows, abbreviates, header_columns, join_lines, paragraphs, parse_description,
     parse_range, parse_tables, parse_value, split_title, title_page_info, to_data)
@@ -475,10 +475,28 @@ def test_issue_register_names_offset_or_table(register, ok):
     assert (not found) == ok, found
 
 
-def test_form_rules_apply_only_to_ti_documents():
+def test_rules_apply_only_when_configured():
     issue = {**ISSUE, "summary": "150mA/μs load step", "page": list(range(100, 130))}
-    assert problems([issue], ti_form=True)
-    assert not problems([issue], ti_form=False)
+    assert problems([issue])  # TI's form rules are the default
+    assert not problems([issue], None)
+    assert not problems([issue], {})
+    # An email channel that asks only for ASCII has no page-list limit or markup rule.
+    found = problems([{**ISSUE, "page": list(range(100, 130)), "summary": "a <b> c"}],
+                     {"ascii_only": True})
+    assert not found, found
+    assert problems([issue], {"ascii_only": True})
+    # Evidence is copied exactly from the document, so the text rules do not apply to it.
+    assert not problems([{**ISSUE, "evidence": [{"page": 159, "text": "150mA/μs"}]}], {"ascii_only": True})
+
+
+def test_feedback_config_resolution():
+    ti = feedback_config({})
+    assert ti["channel"] == "form" and ti["rules"]["page_max"] == 50
+    assert feedback_config({"document_format": "ti"}) == ti
+    assert feedback_config({"document_format": "usbif"}) is None
+    block = {"channel": "email", "to": "a@b.c", "rules": {}}
+    assert feedback_config({"document_format": "usbif", "feedback": block}) == block
+    assert feedback_rules({"document_format": "usbif"}) is None
 
 
 def test_issue_by_table_matches_object_findings():
@@ -491,10 +509,78 @@ def _run(*args):
     return subprocess.run([sys.executable, *args], cwd=ROOT, capture_output=True, text=True)
 
 
-def test_feedback_refuses_a_specification():
+def test_feedback_without_a_channel_exits_1():
+    manifest = json.loads(SPEC_FIXTURE.read_text())
+    assert "feedback" not in manifest
     result = _run("tools/document_issues.py", "feedback", str(SPEC_FIXTURE))
-    assert result.returncode != 0
+    assert result.returncode == 1
     assert "No feedback channel" in result.stderr and not result.stdout
+
+
+def test_feedback_prints_one_email_for_usb_pd():
+    manifest = ROOT / "specifications" / "USB_PD" / "specification.json"
+    issues = json.loads((manifest.parent / "known_document_issues.json").read_text())["issues"]
+    open_ids = [i["id"] for i in issues if i["status"] == "open"]
+    result = _run("tools/document_issues.py", "feedback", str(manifest))
+    assert result.returncode == 0, result.stderr
+    out = result.stdout
+    if not open_ids:
+        assert "No open issues." in out
+        return
+    assert out.startswith("To: techsup@usb.org\nSubject: USB_PD_R3.3_V1.0: ")
+    assert out.count("To: ") == 1 and out.count("Subject: ") == 1
+    assert f"{len(open_ids)} documentation issue" in out.splitlines()[1]
+    for n, iid in enumerate(open_ids, 1):
+        assert f"\n{n}. {iid}\n" in out
+    assert "Some are errors in the text; others ask whether the text is as intended." in out
+    assert f"reported {manifest} " + " ".join(open_ids) in out
+
+
+def test_email_subject_is_singular_for_one_issue(tmp_path):
+    manifest = tmp_path / "specification.json"
+    manifest.write_text(json.dumps({**json.loads(SPEC_FIXTURE.read_text()),
+                                    "feedback": {"channel": "email", "to": "x@example.org",
+                                                 "rules": {"ascii_only": True}}}))
+    (tmp_path / "known_document_issues.json").write_text(json.dumps({"issues": [ISSUE, {**ISSUE, "id": "y", "status": "reported"}]}))
+    result = _run("tools/document_issues.py", "feedback", str(manifest))
+    assert result.returncode == 0, result.stderr
+    assert "Subject: USB_PD_R3.3_V1.0: 1 documentation issue\n" in result.stdout
+    assert "\n1. x\n" in result.stdout and "\n2. " not in result.stdout
+
+
+def test_ti_format_manifest_without_a_block_uses_the_ti_form(tmp_path):
+    manifest = json.loads((ROOT / "devices" / "tps25751" / "device.json").read_text())
+    del manifest["feedback"]
+    (tmp_path / "device.json").write_text(json.dumps(manifest))
+    (tmp_path / "known_document_issues.json").write_text(json.dumps({"issues": [
+        {**ISSUE, "register": "48h", "document": "SLUSDV2C"}]}))
+    result = _run("tools/document_issues.py", "feedback", str(tmp_path / "device.json"))
+    assert result.returncode == 0, result.stderr
+    assert "https://www.ti.com/feedbackform/techdocfeedback?litnum=SLUSDV2C" in result.stdout
+
+
+@pytest.mark.parametrize("block, message", [
+    ({"channel": "mail", "to": "x@example.org"}, "channel must be one of"),
+    ({"channel": "email", "name": "x"}, "feedback to is required"),
+    ({"channel": "form", "name": "x"}, "feedback url is required"),
+    ({"channel": "email", "name": "x", "to": "x@example.org", "rules": {"ascii": True}}, "rule 'ascii' is unknown"),
+])
+def test_malformed_feedback_block_is_refused(tmp_path, block, message):
+    manifest = tmp_path / "specification.json"
+    manifest.write_text(json.dumps({**json.loads(SPEC_FIXTURE.read_text()), "feedback": block}))
+    result = _run("tools/document_issues.py", "feedback", str(manifest))
+    assert result.returncode == 2 and message in result.stderr, result.stderr
+
+
+def test_manifest_blocks_match_the_channels():
+    for path in ("devices/tps25751/device.json", "devices/bq25798/device.json",
+                 "specifications/USB_PD/specification.json"):
+        assert not feedback_problems(json.loads((ROOT / path).read_text())), path
+    for path, channel in [("devices/tps25751/device.json", "form"), ("devices/bq25798/device.json", "form"),
+                          ("specifications/USB_PD/specification.json", "email")]:
+        config = feedback_config(json.loads((ROOT / path).read_text()))
+        assert config["channel"] == channel
+    assert feedback_config(json.loads((ROOT / "specifications/USB_PD/specification.json").read_text()))["to"] == "techsup@usb.org"
 
 
 def test_feedback_still_prints_ti_form():
@@ -702,7 +788,7 @@ def test_usb_pd_discover(usb_pd, monkeypatch):
     assert sorted((i["register"], i["bits"], i["page"], i["check"]) for i in found) == [
         ("6.59", "127-112", 186, "values"), ("6.70", "111-96", 199, "values")]  # Peak Current 1 is on page 186
     assert all(i["summary"].startswith(f"Table {i['register']} ") for i in found)
-    assert not problems(found, ti_form=False)
+    assert not problems(found, feedback_rules(json.loads(manifest.read_text())))
 
 
 @needs_pdf

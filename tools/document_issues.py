@@ -42,9 +42,11 @@ folder, because TI documents are not redistributable.
 A specification manifest with "document_format": "usbif" works the same way
 for list, discover, review, and reported: the PDF is identified by its title
 page (see usbif_tables.py) and an issue names a data object by table number.
-TI's feedback form does not take such documents, so `feedback` refuses them,
-and the form's text rules (plain ASCII, no markup, short page list) do not
-apply to their issues.
+Where an issue is reported comes from the manifest's optional "feedback" block
+(see feedback_config): a web form (TI's, the default for TI documents) or one
+plain-text email covering every selected issue (USB-IF's techsup address). A
+manifest with no block and no TI default has no channel, and `feedback` says so.
+The block's "rules" are the channel's text rules; only the rules it names apply.
 
 Usage:
   uv run --group tools tools/document_issues.py list devices/bq25798/device.json
@@ -65,13 +67,16 @@ import webbrowser
 from datetime import date
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from table_numbers import TABLE_NUMBER  # noqa: E402
 
 ISSUES_FILE = "known_document_issues.json"
-FEEDBACK_URL = "https://www.ti.com/feedbackform/techdocfeedback"
+# The feedback channel of a TI document when the manifest has no "feedback" block.
+TI_FORM = {"channel": "form", "name": "TI Technical Documents: Documentation Feedback",
+           "url": "https://www.ti.com/feedbackform/techdocfeedback",
+           "rules": {"ascii_only": True, "reject_markup": True, "page_max": 50}}
 SEVERITIES = ("S1-Critical", "S2-Major", "S3-Minor")
 STATUSES = ("open", "reported", "fixed")
 CHECKS = ("reset", "coverage", "width", "values", "access", "description", "text")
@@ -91,6 +96,49 @@ def doc_format(manifest: dict[str, Any]) -> str:
     return document_format(manifest)
 
 
+def feedback_config(manifest: dict[str, Any]) -> dict[str, Any] | None:
+    """The manifest's feedback channel, or None when it has none.
+
+    A "feedback" block names the channel: {"channel": "form", "name", "url", "rules"}
+    or {"channel": "email", "name", "to", "source", "rules"}. Without a block, a
+    TI-format document gets TI's form and any other document has no channel."""
+    block = manifest.get("feedback")
+    if block is not None:
+        return block
+    return TI_FORM if doc_format(manifest) == "ti" else None
+
+
+CHANNEL_KEYS = {"form": ("url",), "email": ("to",)}
+RULE_KEYS = ("ascii_only", "reject_markup", "page_max")
+
+
+def feedback_problems(manifest: dict[str, Any]) -> list[str]:
+    """Describe a malformed "feedback" block; an empty list means it is usable."""
+    block = manifest.get("feedback")
+    if block is None:
+        return []
+    if not isinstance(block, dict):
+        return ["feedback must be an object"]
+    channel = block.get("channel")
+    if channel not in CHANNEL_KEYS:
+        return [f"feedback channel must be one of {', '.join(CHANNEL_KEYS)}, not {channel!r}"]
+    out = [f"feedback {key} is required for channel {channel!r}"
+           for key in CHANNEL_KEYS[channel] if not block.get(key)]
+    rules = block.get("rules", {})
+    if not isinstance(rules, dict):
+        out.append("feedback rules must be an object")
+    else:
+        out += [f"feedback rule {key!r} is unknown; use {', '.join(RULE_KEYS)}"
+                for key in rules if key not in RULE_KEYS]
+    return out
+
+
+def feedback_rules(manifest: dict[str, Any]) -> dict[str, Any] | None:
+    """The text rules of the manifest's feedback channel, or None when it has no channel."""
+    config = feedback_config(manifest)
+    return (config.get("rules") or {}) if config else None
+
+
 def issues_path(manifest_path: Path) -> Path:
     return manifest_path.resolve().parent / ISSUES_FILE
 
@@ -102,12 +150,11 @@ def load_issues(manifest_path: Path) -> list[dict[str, Any]]:
     return json.loads(path.read_text()).get("issues", [])
 
 
-def problems(issues: list[dict[str, Any]], ti_form: bool = True) -> list[str]:
+def problems(issues: list[dict[str, Any]], rules: dict[str, Any] | None = TI_FORM["rules"]) -> list[str]:
     """Describe malformed entries; an empty list means the file is well formed.
 
-    ti_form applies the TI feedback form's text rules (plain ASCII, no markup,
-    a page list of 50 characters at most). Pass False for a document that is
-    not filed through TI's form, such as a USB-IF specification.
+    rules are the feedback channel's text rules (see form_problems); the default
+    is TI's form. Pass None, or {}, for a document whose channel has none.
     """
     out = []
     seen = set()
@@ -131,8 +178,8 @@ def problems(issues: list[dict[str, Any]], ti_form: bool = True) -> list[str]:
         if issue.get("bits") and not re.fullmatch(r"\d+-\d+", issue["bits"]):
             out.append(f"{label}: bits must be 'high-low'")
         out += [f"{label}: {p}" for p in evidence_problems(issue)]
-        if ti_form:
-            out += [f"{label}: {p}" for p in form_problems(issue)]
+        if rules:
+            out += [f"{label}: {p}" for p in form_problems(issue, rules)]
         out += [f"{label}: {p}" for p in reported_problems(issue)]
     return out
 
@@ -170,34 +217,39 @@ def reported_problems(issue: dict[str, Any]) -> list[str]:
     return out
 
 
-# The feedback form's client-side checks (techdocfeedback page script): every
-# text field must be printable ASCII or whitespace and must not look like markup
-# or script; Page Number(s) is limited to 50 characters. A field that fails is
-# rejected on submit, so catch it here instead.
-FORM_TEXT = re.compile(r"[\x20-\x7e\s]*")
-FORM_REJECTED = (re.compile(r"<(.*?)>"), re.compile(r"alert\(.*?\)"), re.compile(r"on\(.*?\)"))
-FORM_PAGE_MAX = 50
+# TI's feedback form checks its fields in the page script: every text field must
+# be printable ASCII or whitespace and must not look like markup or script, and
+# Page Number(s) is limited to 50 characters. A field that fails is rejected on
+# submit, so catch it here instead. A channel's "rules" name the checks it needs:
+# ascii_only, reject_markup, and page_max (a number of characters).
+ASCII_TEXT = re.compile(r"[\x20-\x7e\s]*")
+MARKUP_REJECTED = (re.compile(r"<(.*?)>"), re.compile(r"alert\(.*?\)"), re.compile(r"on\(.*?\)"))
 
 
-def form_problems(issue: dict[str, Any]) -> list[str]:
-    """Reasons the feedback form would reject this issue's text."""
+def form_problems(issue: dict[str, Any], rules: dict[str, Any]) -> list[str]:
+    """Reasons the feedback channel would reject this issue's text, for the rules it names."""
     out = []
     fields = {"summary": issue.get("summary"), "description": issue.get("description"),
               "page": pages_text(issue["page"]) if issue.get("page") else None}
     for key, value in fields.items():
         if not isinstance(value, str):
             continue
-        bad = sorted({c for c in value if not FORM_TEXT.fullmatch(c)})
-        if bad:
-            out.append(f"{key} has characters the feedback form rejects (plain ASCII only): "
-                       + " ".join(f"{c!r} (U+{ord(c):04X})" for c in bad))
-        for pattern in FORM_REJECTED:
-            m = pattern.search(value)
-            if m:
-                out.append(f"{key} contains {m.group(0)!r}, which the feedback form rejects as markup")
-    if fields["page"] and len(fields["page"]) > FORM_PAGE_MAX:
+        if rules.get("ascii_only"):
+            bad = sorted({c for c in value if not ASCII_TEXT.fullmatch(c)})
+            if bad:
+                out.append(f"{key} has characters the feedback form rejects (plain ASCII only): "
+                           + " ".join(f"{c!r} (U+{ord(c):04X})" for c in bad))
+        if rules.get("reject_markup"):
+            for pattern in MARKUP_REJECTED:
+                m = pattern.search(value)
+                if m:
+                    out.append(f"{key} contains {m.group(0)!r}, which the feedback form rejects as markup")
+    page_max = rules.get("page_max")
+    if page_max and fields["page"] and len(fields["page"]) > page_max:
         out.append(f"page list is {len(fields['page'])} characters; the form's Page Number(s) "
-                   f"field holds {FORM_PAGE_MAX}")
+                   f"field holds {page_max}")
+    # Evidence is not checked: it is copied exactly from the document, which may
+    # use characters such as U+03BC, and an email body carries them unchanged.
     return out
 
 
@@ -255,13 +307,13 @@ def pages_text(page: int | list[int]) -> str:
     return ", ".join(str(p) for p in page) if isinstance(page, list) else str(page)
 
 
-def form_url(document: str, part: str) -> str:
+def form_url(config: dict[str, Any], document: str, part: str) -> str:
     """The feedback form with Literature Number and Part Number filled in.
 
     These are the only two fields the form reads from the URL (litnum, partnum).
     It clears Summary, Page Number(s), and Detailed description on load and has
     no parameter for Severity, so those are pasted by hand."""
-    return f"{FEEDBACK_URL}?{urlencode({'litnum': document, 'partnum': part} if part else {'litnum': document})}"
+    return f"{config['url']}?{urlencode({'litnum': document, 'partnum': part} if part else {'litnum': document})}"
 
 
 def form_fields(issue: dict[str, Any], part: str) -> list[tuple[str, str]]:
@@ -287,13 +339,44 @@ def issue_fields(issue: dict[str, Any]) -> list[tuple[str, str]]:
     ]
 
 
-def feedback_text(issue: dict[str, Any], part: str) -> str:
+def feedback_text(config: dict[str, Any], issue: dict[str, Any], part: str) -> str:
     *short, (desc_label, desc) = form_fields(issue, part)
     lines = [f"=== {issue['id']} ({issue['status']}) ===",
-             f"{'Form:':22}{form_url(issue['document'], part)}"]
+             f"{'Form:':22}{form_url(config, issue['document'], part)}"]
     lines += [f"{label + ':':22}{value}" for label, value in short]
     lines += [f"{desc_label}:"] + (desc.splitlines() or [""])
     return "\n".join(lines)
+
+
+def email_subject(issues: list[dict[str, Any]]) -> str:
+    docs = ", ".join(dict.fromkeys(i["document"] for i in issues))
+    n = len(issues)
+    return f"{docs}: {n} documentation issue{'s' if n != 1 else ''}"
+
+
+def email_text(config: dict[str, Any], issues: list[dict[str, Any]]) -> str:
+    """One plain-text email reporting every issue. Lines are not wrapped; the mail client wraps."""
+    docs = ", ".join(dict.fromkeys(i["document"] for i in issues))
+    lines = [f"To: {config['to']}", f"Subject: {email_subject(issues)}", "",
+             f"Below are {len(issues)} issue{'s' if len(issues) != 1 else ''} found in {docs}. Some are errors "
+             "in the text; others ask whether the text is as intended. Each gives the table or section, "
+             "the pages, and the exact text quoted from the document.", ""]
+    for n, issue in enumerate(issues, 1):
+        lines.append(f"{n}. {issue['id']}")
+        if issue.get("register"):
+            where = "Table" if TABLE_RE.fullmatch(issue["register"]) else "Register"
+            lines.append(f"   {where}: {issue['register']}")
+        pages = issue["page"] if isinstance(issue["page"], list) else [issue["page"]]
+        lines.append(f"   Page{'s' if len(pages) > 1 else ''}: {pages_text(issue['page'])}")
+        lines.append(f"   Severity: {issue['severity']}")
+        lines.append(f"   Summary: {issue['summary']}")
+        lines.append("   Description:")
+        lines += [f"   {ln}".rstrip() for ln in issue["description"].splitlines() or [""]]
+        if issue.get("evidence"):
+            lines.append("   Evidence:")
+            lines += [f'   Page {e["page"]}: "{e["text"]}"' for e in issue["evidence"]]
+        lines.append("")
+    return "\n".join(lines).rstrip("\n")
 
 
 # ---- reporting ----------------------------------------------------------------
@@ -480,7 +563,8 @@ def review(issues: list[dict[str, Any]], manifest_path: Path, part: str, out: Pa
 
     out.mkdir(parents=True, exist_ok=True)
     manifest = json.loads(manifest_path.read_text())
-    ti_form = doc_format(manifest) == "ti"
+    config = feedback_config(manifest)
+    channel = config["channel"] if config else None
     docs = manifest_path.resolve().parent / "docs"
     cache: dict = {}
     esc = html.escape
@@ -495,8 +579,8 @@ def review(issues: list[dict[str, Any]], manifest_path: Path, part: str, out: Pa
             f'<section id="{esc(iid)}"><h2><code>{esc(iid)}</code></h2>',
             f'<p class="meta">{meta}</p>',
         ]
-        if ti_form:
-            url = form_url(issue["document"], part)
+        if channel == "form":
+            url = form_url(config, issue["document"], part)
             rows = "".join(f"<tr><th scope=\"row\">{esc(label)}</th><td><pre>{esc(value)}</pre></td></tr>"
                            for label, value in form_fields(issue, part))
             body.append(f'<h3>Feedback form fields</h3><p><a href="{esc(url)}" target="_blank" rel="noopener">Open the form</a> '
@@ -504,7 +588,10 @@ def review(issues: list[dict[str, Any]], manifest_path: Path, part: str, out: Pa
         else:
             rows = "".join(f"<tr><th scope=\"row\">{esc(label)}</th><td><pre>{esc(value)}</pre></td></tr>"
                            for label, value in issue_fields(issue))
-            body.append("<h3>Issue</h3><p>No feedback channel is configured for this document yet.</p>")
+            body.append("<h3>Issue</h3><p>"
+                        + ("This issue is one item of the email described at the top of the page."
+                           if channel == "email" else "No feedback channel is configured for this document yet.")
+                        + "</p>")
         body.append(f'<table class="form">{rows}</table>')
         body.append("<h3>Evidence</h3>")
         pdf_path, note = _pdf_for(issue["document"], docs, pdf_override, cache, manifest)
@@ -543,6 +630,13 @@ def review(issues: list[dict[str, Any]], manifest_path: Path, part: str, out: Pa
         body.append("</section>")
         sections.append("\n".join(body))
 
+    email_note = ""
+    if channel == "email":
+        subject = email_subject(issues)
+        mailto = f"mailto:{config['to']}?{urlencode({'subject': subject}, quote_via=quote)}"
+        email_note = (f"<p>Channel: {esc(config.get('name', 'email'))}. To: <a href=\"{esc(mailto)}\">{esc(config['to'])}</a>. "
+                      f"Subject: <code>{esc(subject)}</code>. The whole set is sent as one email; "
+                      "<code>feedback</code> prints its text.</p>")
     nav = " ".join(f'<a href="#{esc(i["id"])}">{esc(i["id"])}</a>' for i in issues)
     page = out / "index.html"
     page.write_text(
@@ -553,7 +647,7 @@ def review(issues: list[dict[str, Any]], manifest_path: Path, part: str, out: Pa
         f"<p>{len(issues)} issue(s), generated {date.today().isoformat()}. For each issue, check that "
         "the boxed text on the page says what the description claims before filing it. "
         "Edit known_document_issues.json for anything that does not hold up.</p>"
-        f"<nav>{nav}</nav></header>\n" + "\n".join(sections) + "\n</body></html>\n")
+        f"{email_note}<nav>{nav}</nav></header>\n" + "\n".join(sections) + "\n</body></html>\n")
     return page
 
 
@@ -583,8 +677,13 @@ def main() -> int:
     manifest = json.loads(args.manifest.read_text())
     part = manifest.get("device_name", "")
     fmt = doc_format(manifest)
+    bad_block = feedback_problems(manifest)
+    if bad_block:
+        print(f"{args.manifest} has a malformed feedback block:\n  " + "\n  ".join(bad_block), file=sys.stderr)
+        return 2
+    config = feedback_config(manifest)
     issues = load_issues(args.manifest)
-    bad = problems(issues, ti_form=fmt == "ti")
+    bad = problems(issues, feedback_rules(manifest))
     if bad:
         print(f"{issues_path(args.manifest)} is malformed:\n  " + "\n  ".join(bad), file=sys.stderr)
         return 2
@@ -615,14 +714,20 @@ def main() -> int:
         return 0
 
     if args.cmd == "feedback":
-        if fmt != "ti":
-            print(f"feedback prints TI's Documentation Feedback form, which does not take {part or fmt} "
-                  f"issues. No feedback channel is configured for document_format {fmt!r} yet; "
-                  "use list or review to see the issues.", file=sys.stderr)
+        if not config:
+            print(f"No feedback channel is configured for {part or fmt} (document_format {fmt!r}); "
+                  'add a "feedback" block to the manifest. Use list or review to see the issues.',
+                  file=sys.stderr)
             return 1
         chosen = select(issues, args.ids)
-        print("\n\n".join(feedback_text(i, part) for i in chosen) or "No open issues.")
-        if chosen:
+        if not chosen:
+            print("No open issues.")
+        elif config["channel"] == "email":
+            print(email_text(config, chosen))
+            print(f"\nAfter sending, record it: document_issues.py reported {args.manifest} "
+                  + " ".join(i["id"] for i in chosen))
+        else:
+            print("\n\n".join(feedback_text(config, i, part) for i in chosen))
             print(f"\nAfter filing, record it: document_issues.py reported {args.manifest} ID")
         return 0
 
