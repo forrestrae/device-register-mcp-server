@@ -1,0 +1,68 @@
+"""tools/diff_registers.py on device registers and on specification data objects.
+
+Run with: uv run --group test pytest
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+
+from diff_registers import diff  # noqa: E402
+
+TPS = json.loads((ROOT / "devices/tps25751/tps25751_registers_extracted.json").read_text())
+USB_PD = json.loads((ROOT / "specifications/USB_PD/usb_pd_objects_extracted.json").read_text())
+
+
+def test_identical_data_has_no_changes():
+    for data in (TPS, USB_PD):
+        assert diff(data, data, False)[-1].lstrip().startswith("0 added, 0 removed, 0 changed;")
+
+
+def test_registers_are_matched_by_offset():
+    new = copy.deepcopy(TPS)
+    new["registers"][0]["name"] += " X"
+    out = "\n".join(diff(TPS, new, False))
+    first = TPS["registers"][0]
+    assert f"\n{first['offset']} {first['name']} X" in out
+    assert out.endswith("0 added, 0 removed, 1 changed; 0 description(s) reworded (use --prose to show)")
+
+
+def test_data_objects_are_matched_by_table_number():
+    new = copy.deepcopy(USB_PD)
+    objects = {o["table"]: o for o in new["registers"]}
+    real_time_flags = objects["6.67"]["fields"][2]
+    real_time_flags["subfields"][1]["values"]["00b"] = "Reserved"
+    real_time_flags["subfields"][2]["name"] = "OMF"
+    objects["6.59"]["fields"][5]["static"] = not objects["6.59"]["fields"][5]["static"]
+    objects["6.59"]["aliases"] = ["SCEDB", "SCE"]
+    objects["6.70"]["fields"][10]["byte_field"] = "16-15"
+    product_type = next(f for f in objects["6.34"]["fields"] if f.get("values_by_context"))
+    context = next(iter(product_type["values_by_context"]))
+    product_type["values_by_context"][context]["111b"] = "new"
+    new["registers"] = [o for o in new["registers"] if o["table"] != "6.44"]
+    out = "\n".join(diff(USB_PD, new, False))
+    assert "Data objects removed (1):\n  - Table 6.44 DFP VDO (v1.2)" in out
+    assert "aliases: ['SCEDB'] -> ['SCEDB', 'SCE']" in out
+    assert "Voltage Regulation: static True -> False" in out
+    assert "Battery Info: bytes 16-16 -> 16-15" in out
+    assert f"values ({context}) added 111b='new'" in out
+    assert "sub-field [27-27] name 'Operating Mode Flag (OMF)' -> 'OMF'" in out
+    assert "sub-field [26-25] values reworded 00b" in out
+    assert out.endswith("0 added, 1 removed, 4 changed; 0 description(s) reworded (use --prose to show)")
+
+
+def test_value_keys_that_are_not_numbers_stay_distinct():
+    """Masks and ranges ('xx1b', '0..31') used to collapse into one key."""
+    new = copy.deepcopy(USB_PD)
+    field = next(f for o in new["registers"] for f in o["fields"]
+                 if any(".." in k for k in f.get("values") or {}))
+    key = next(k for k in field["values"] if ".." in k)
+    field["values"][key] += " and something else entirely different"
+    out = "\n".join(diff(USB_PD, new, False))
+    assert f"values reworded {key}" in out

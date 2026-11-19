@@ -120,7 +120,8 @@ Read the chosen schema before writing — it is the contract. Conventions common
    print("OK:", len(data["registers"]), "registers valid")
    PY
    ```
-   Fix every validation error; do not hand back an invalid file. When the source is a
+   Fix every validation error; do not hand back an invalid file. The shared validation
+   steps are also described in the Shared onboarding steps section of `AGENTS.md`. When the source is a
    PDF, also compare the JSON against it field by field:
    ```bash
    uv run --group tools tools/validate_registers.py devices/<name>/device.json --pdf <doc.pdf>
@@ -130,7 +131,8 @@ Read the chosen schema before writing — it is the contract. Conventions common
    `uv run --group tools tools/document_issues.py discover devices/<name>/device.json --pdf <doc.pdf> --write`,
    then edit each entry's summary and description. Finish with
    `uv run --group test pytest`, which covers every device folder automatically.
-5. **Register it as an MCP server.** Add an entry to `.mcp.json` (and, if used,
+5. **Register it as an MCP server** (the same step is described in the Shared onboarding
+   steps section of `AGENTS.md`). Add an entry to `.mcp.json` (and, if used,
    `.cursor/mcp.json` / `.vscode/mcp.json`), mirroring the existing devices:
    ```json
    "<name>-docs": {

@@ -1,8 +1,10 @@
 # Device Register Documentation MCP Server
 
 This is a **device-generic** MCP server that provides register documentation for
-hardware devices, extracted from their official manufacturer manuals. One server binary
-(`server.py`) serves whichever device a `device.json` manifest selects.
+hardware devices, extracted from their official manufacturer manuals, and data-object
+documentation for the standards those devices implement. One server binary
+(`server.py`) serves whichever device a `device.json` manifest, or whichever
+specification a `specification.json` manifest, selects.
 
 ## Configured devices
 
@@ -18,6 +20,26 @@ with a different `DEVICE_CONFIG`):
 for the downstream charger reached over the TPS25751's I2Cc bus. Both expose the same
 four tools and the same resource URIs (under each device's own `uri_scheme`).
 
+## Configured specifications
+
+A specification is a standard that defines data objects (VDOs, data blocks, message
+payloads) carried by many devices. Its objects are identified by table number and have
+no address, reset value, or access type, so it is served beside the devices, not as one.
+One specification is defined, exposed as one MCP server that runs the same `server.py`:
+
+| MCP server | Specification | Tool prefix | Used for |
+|---|---|---|---|
+| `usb-pd-docs` | USB PD R3.3 V1.0 (USB-IF, 2026-10-16) | `mcp__usb-pd-docs__*` | The data objects that TPS25751 registers 48h, 77h, 78h, 7Ah, 7Bh, 7Dh, and 7Eh carry |
+
+The TPS25751 manual says "as defined by the USB PD specification" for most of those
+registers. Use `usb-pd-docs` for the bit layout and values of the object inside the
+register, and `tps25751-docs` for the register itself. The 16 objects are ID Header,
+Cert Stat, Product, UFP and DFP VDOs (current and legacy), AMA VDO (Legacy), Battery
+Status, Battery Capability, Source_Info 1 and 2, PPS Status, and the Source and Sink
+Capabilities Extended Data Blocks. R3.3 V1.0 incorporates all 35 ECNs against R3.2 V1.2
+(its revision history, Table A.1), so the data is the published R3.3 and no ECN is
+applied separately.
+
 ## Layout
 
 ```
@@ -27,19 +49,25 @@ device-register-mcp-server/
   uv.lock                # pinned dependency versions
   devices/
     tps25751/  device.json + tps25751_registers_extracted.json + TPS25751-register-schema.json
+               + spec_refs.json (where its registers carry USB PD objects)
     bq25798/   device.json + bq25798_registers_extracted.json  + BQ25798-register-schema.json
     <device>/docs/         # source PDFs; gitignored, not redistributable
+  specifications/
+    USB_PD/    specification.json + usb_pd_objects_extracted.json + USB_PD-object-schema.json
+               + known_document_issues.json
+    <spec>/docs/           # source PDFs; gitignored, license forbids redistribution
   tools/
-    extract_registers.py   # PDF text layer -> registers JSON (reference extraction)
+    extract_registers.py   # PDF text layer -> registers JSON (reference extraction; usbif manifests use usbif_tables.py)
+    usbif_tables.py        # USB-IF specification tables -> data objects (column-aware parser)
     validate_registers.py  # structural checks; with --pdf or --fetch, field-by-field comparison
-    diff_registers.py      # summarize changes between two registers JSON files
+    diff_registers.py      # summarize changes between two registers or data JSON files
     fetch_document.py      # find and download the latest revision via document_url
-    document_issues.py     # record errors in the source document; review them; print TI feedback form text
-  tests/                   # offline pytest suite over every device (uv run --group test pytest)
+    document_issues.py     # record errors in the source document; review them; print feedback text for its channel
+  tests/                   # offline pytest suite over every device and specification (uv run --group test pytest)
 ```
 
-Each device's registers JSON is the single source of truth for that device, validated
-at startup against the schema in the same folder.
+Each device's registers JSON, and each specification's data JSON, is the single source
+of truth for that source, validated at startup against the schema in the same folder.
 
 ## Available Tools
 
@@ -127,12 +155,97 @@ get_register("INTERRUPT_EVENT_FOR_I2CT_IRQ")
   debugging conclusion.
 - If not found: list of all available register names
 
+## Serving a specification
+
+A `specification.json` manifest with `"kind": "specification"` makes the same server
+expose the same four tools, `search_register`, `explain_bitfield`, `get_register`, and
+`list_registers`, over data objects. The tool names are unchanged so permission lists
+and consumers need no new tools. Differences from a device, in tool output:
+
+- Lookup by name, by alias, or by table number. `get_register("SCEDB")`,
+  `get_register("Source Capabilities Extended Data Block")`, and
+  `search_register("6.59")` or `search_register("Table 6.59")` all find Table 6.59. A
+  table-number query matches the table only, so `6.3` does not find a description that
+  mentions Table 6.34.
+- No Address line. The heading carries the table, for example
+  `PPS_STATUS_DATA_BLOCK (Table 6.67)`, followed by the width in bits and bytes, the
+  aliases, and the source.
+- Each field shows `[static: yes]` or `[static: no]` (the specification's Static
+  column) where a register shows access type and reset. A byte-addressed table shows
+  both ranges, for example `bytes 1..0, bits 15:0`. Bit positions are always bits, so
+  they line up with a device register's bit positions.
+- Values keep the specification's notation: binary `000b`, masks such as `xx1b`, hex
+  `FFFFh`, decimal, and ranges `A..B`. Values the specification splits by context, such
+  as the ID Header Product Type for SOP versus SOP', print under `Values (context)`.
+  Sub-byte fields defined only in a description cell, such as the PPSSDB PTF field,
+  print as sub-fields under their parent field.
+- The source line names the table: `USB_PD_R3.3_V1.0 (Rev. 3.3, 2026-10-16), Table 6.67,
+  page 197`. `list_registers` sorts by table number.
+- Resources keep the `<uri_scheme>://registers` and `<uri_scheme>://register/{name}`
+  URIs (`usbpd://...`). There is no `config/i2c` resource and no C++ usage snippet.
+
+Cite a specification fact with the table and page from the tool output, beside the
+device's own citation, for example "USB PD R3.3 V1.0, Table 6.67 PPS Status Data Block
+(PPSSDB), page 197".
+
+### Specification data format
+
+The data JSON has the same top-level shape as a register JSON, a `document` block and a
+`registers` array whose entries are data objects (the array keeps the name so the
+server, validator, and tests read it unchanged):
+
+```json
+{
+  "name": "PPS Status Data Block",
+  "table": "6.67",              // table number in the specification
+  "width": 32,                  // bits
+  "source_page": 197,
+  "aliases": ["PPSSDB"],        // abbreviation from the table title
+  "fields": [
+    {
+      "bit_field": "31-24",     // always bits, high-low
+      "byte_field": "3-3",      // byte range, high-low; byte-addressed tables only
+      "name": "Real Time Flags",
+      "static": false,          // the Static column
+      "description": "...",
+      "values": {"00b": "..."}, // optional; keys keep the specification's notation
+      "subfields": [{"bit_field": "26-25", "name": "Present Temperature Flag (PTF)", "values": {"00b": "Not Supported"}}]
+    }
+  ]
+}
+```
+
+An object has no `offset` or `reset`, and a field has `static` in place of `access_type`
+and `reset`. `values_by_context` holds enumerations the specification splits by
+context. Sub-field bit ranges are absolute within the object, and each must lie inside
+its parent field.
+
+### Specification manifest
+
+A specification manifest uses these `device.json` keys with the meaning noted, and
+never inherits the TPS25751 defaults:
+
+| Field | Description |
+|---|---|
+| `kind` | `"specification"`; absent means a device |
+| `server_name`, `uri_scheme` | As for a device |
+| `device_name` | Display name of the specification, for example `"USB PD R3.3"` |
+| `registers_file`, `schema_file` | The data JSON and its schema, relative to the manifest |
+| `document_format` | `"usbif"` selects the USB-IF table parser; absent means TI's template |
+| `document_prefix` | Names the document in its id: `USB_PD` and "Release 3.3, Version 1.0" give `USB_PD_R3.3_V1.0` |
+| `tables` | The in-scope table numbers; extraction reads only these, each must appear once |
+| `description`, `document_url`, `feedback` | Optional, as for a device |
+
+`class_prefix`, `i2c_addresses`, and `i2c_protocol` do not apply. The `/add-register-specification`
+skill automates the flow. For USB_PD, `feedback` is one email to `techsup@usb.org`.
+
 ## Usage Guidelines
 
 ### When to Use the MCP Server
 
 Take register addresses, bit positions, access types, and enumerated values from
-these MCP tools, not from memory or older copies of the manual. A wrong offset or bit
+these MCP tools, not from memory or older copies of the manual. Take the layout and
+values of a USB PD data object from `usb-pd-docs` the same way. A wrong offset or bit
 position compiles cleanly and fails only on hardware, so verify each one with the tools
 before you use it in code or in a debugging conclusion.
 
@@ -254,9 +367,8 @@ The server is fully device-generic. To serve registers for a different chip:
    DEVICE_CONFIG=devices/<name>/device.json uv run server.py
    ```
 
-4. Register it as an MCP server by adding an entry to `.mcp.json` (and `.claude/settings.json`
-   permissions) — see the `tps25751-docs` / `bq25798-docs` entries as templates. The
-   `/add-register-device` skill automates this whole flow.
+4. Validate it and register it as an MCP server, as described in the Shared onboarding
+   steps section below. The `/add-register-device` skill automates this whole flow.
 
 ### Example: BQ25798
 
@@ -270,6 +382,86 @@ DEVICE_CONFIG=devices/bq25798/device.json uv run server.py
 
 Each device uses its **own** schema (the TPS25751 and BQ25798 schemas differ — the
 BQ25798 one additionally allows `"X"` resets, `reset_sources`, and `encoding` metadata).
+
+## Shared onboarding steps
+
+Both onboarding skills, `/add-register-device` and `/add-register-specification`, cite
+these two steps. Run them for any new device or specification.
+
+### Validate the data
+
+1. Run the schema and structural checks, then the field-by-field comparison against the
+   source PDF. It must report 0 errors:
+
+   ```bash
+   uv run --group tools tools/validate_registers.py <manifest> --pdf <doc.pdf>
+   ```
+
+   For a device the manifest is `devices/<name>/device.json`, and for a specification
+   `specifications/<name>/specification.json`. The checks and findings are described in
+   Validating register data under Maintenance.
+2. A warning marked "same in source document" is an error in the manufacturer's or
+   standards body's document, not in the JSON. Record each in the folder's
+   `known_document_issues.json` (see Known document issues), starting from
+   `tools/document_issues.py discover <manifest> --pdf <doc.pdf> --write`.
+3. Run `uv run --group test pytest`. It covers every `devices/*/device.json` and
+   `specifications/*/specification.json` automatically.
+
+### Register the MCP server
+
+1. Add an entry to `.mcp.json` (and `.cursor/mcp.json` or `.vscode/mcp.json` where
+   used), with `DEVICE_CONFIG` pointing at the manifest:
+
+   ```json
+   "<name>-docs": {
+     "type": "stdio",
+     "command": "uv",
+     "args": ["--directory", ".", "run", "server.py"],
+     "env": { "DEVICE_CONFIG": "<devices/name/device.json or specifications/name/specification.json>" }
+   }
+   ```
+
+2. Add the four tool permissions to `.claude/settings.json`
+   (`mcp__<name>-docs__search_register`, `__explain_bitfield`, `__get_register`,
+   `__list_registers`) and list `<name>-docs` in `enabledMcpjsonServers`.
+3. Consumer library repos invoke the server from the sibling checkout with
+   `uv --directory ../device-register-mcp-server run server.py`; see Integration with
+   Main Project.
+4. Check it starts: `DEVICE_CONFIG=<manifest> uv run server.py`.
+
+## Cross-references from devices to specifications
+
+A device declares which specification objects its registers carry, so the link lives in
+the device folder. `devices/tps25751/spec_refs.json` has `"spec": "USB_PD"` and a `refs`
+list. Each ref names a span of a register and the object it holds:
+
+| Key | Meaning |
+|---|---|
+| `register`, `register_name`, `bits` | The TPS25751 register and the bit span (high-low) |
+| `table`, `object_bits` | The table number, or a list of candidate tables when another field selects one, and the span within the object |
+| `partial_fits` | Register fields that do not map onto whole specification fields |
+| `reserved_over_data` | RESERVED register bits that cover specification bits that are not Reserved |
+| `note` | Why the fit is what it is |
+
+For example, 77h bit 0 is SCEDB byte 10, and 78h bits 31:0 are Source_Info Data Object 1.
+
+`tests/test_spec_refs.py` reads the device and specification data through their
+manifests and needs no PDF. For every ref it checks that the register name matches,
+that the table exists in the named specification, and that the two spans have the same
+width. It then shifts each register field onto the object's bit positions. A named
+field fits one-to-one when it equals one specification field, one sub-field, or the
+whole object; any other fit is partial, and a named field may not land on Reserved
+bits. The partial fits, and the RESERVED fields over specification data, must equal
+what the ref lists in `partial_fits` and `reserved_over_data`. The refs on a register
+must tile it without overlap (48h bits 7:0 stay unmapped because they hold TI's own
+fields), the set of mapped registers is pinned, and every ref has exactly the keys in
+the table above. The test is therefore the mechanical check of the offsets of the
+host-written registers.
+
+Tool output does not render the references yet. `get_register` and `explain_bitfield` for
+a TPS25751 register do not print a "See: USB PD R3.3 Table 6.34" line, because that
+changes existing device output and is planned as its own reviewed change. Read
+`spec_refs.json`, or query `usb-pd-docs` directly, to follow a reference.
 
 ## Maintenance
 
@@ -334,6 +526,30 @@ born-digital TI documents and needs no OCR or LLM. It parses TI's per-register t
 the `<Name> Register (Offset = ...) [Reset = ...]` heading, the Bit / Field / Type /
 Reset / [Notes] / Description table, and the register summary table.
 
+For a specification manifest with `"document_format": "usbif"`, `--pdf` extracts the
+manifest's `tables` through `tools/usbif_tables.py` instead and compares every object's
+name, aliases, width, and page, and every field's bit and byte ranges, name, `static`,
+value keys, value contexts, and sub-fields. The USB_PD data is checked this way:
+
+```bash
+uv run --group tools tools/validate_registers.py specifications/USB_PD/specification.json \
+    --pdf specifications/USB_PD/docs/USB_PD_R3.3_V1.0_2026_10_16.pdf
+```
+
+Without `--pdf` the structural checks skip the offset, reset, and access checks for
+objects that have none, and add checks that `byte_field` agrees with `bit_field`, every
+sub-field lies inside its field, value ranges run low to high and fit the field, and
+aliases are unique. Extracting the same PDF again reproduces the committed JSON
+exactly. To update a specification, place the new PDF in `docs/` by hand (there is no
+`document_url`), extract a candidate, and review it with `tools/diff_registers.py`,
+which matches data objects by table number and also reports changes to aliases, the
+Static column, byte ranges, values by context, and sub-fields:
+
+```bash
+uv run --group tools tools/diff_registers.py specifications/USB_PD/usb_pd_objects_extracted.json \
+    /tmp/usb_pd_candidate.json
+```
+
 It reports errors for differences the JSON introduced: a missing or extra register,
 or a mismatched width, reset, bit range, field name, access type, enumerated value,
 reset source, or encoding. It reports warnings for prose that differs after
@@ -366,6 +582,8 @@ the tests report a finding that matches an open or reported issue as a warning r
 than an error, which keeps the offline check meaningful without the PDF. A recorded
 issue that no longer reproduces is flagged so it can be marked `fixed`.
 
+For a specification, an issue names its object by table number in the `register` key
+(for example `"6.59"`), and the file sits at `specifications/<spec>/known_document_issues.json`.
 `tools/document_issues.py` manages the file:
 
 ```bash
@@ -388,7 +606,8 @@ with the text copied exactly from the PDF; a string not found on its page is fla
 which usually means the claim or the string is wrong. The PDF is located in
 `devices/<device>/docs/` by the issue's literature number (`--pdf` overrides), and the
 output goes to `devices/<device>/docs/review/`, which is gitignored because TI documents
-are not redistributable. With the PDF present, the tests check that every evidence
+are not redistributable. A specification works the same way under
+`specifications/<spec>/docs/`, where the PDF is identified by its title page. With the PDF present, the tests check that every evidence
 string is on its page. `review` only displays; correct the issue file by hand.
 
 `feedback` prints each open issue as the fields of TI's Technical Documents:
@@ -437,10 +656,13 @@ then set `status` to `fixed`.
 uv run --group test pytest
 ```
 
-The suite runs the schema and structural checks on every device's registers JSON
-offline and fails on any finding not explained by a known document issue. It also
-starts the server for each device and checks that all registers are served and that
-lookups by spaced name return a source line. Run it after any edit to a registers JSON.
+The suite runs the schema and structural checks on every device's registers JSON and
+every specification's data JSON offline and fails on any finding not explained by a
+known document issue. It also starts the server for each device and specification and
+checks that all registers or objects are served and that lookups by spaced name return a
+source line. `tests/test_specifications.py` pins each USB_PD table's field count and
+width and the aliases the work orders use, and `tests/test_spec_refs.py` runs the
+cross-reference check. Run it after any edit to a registers or data JSON.
 
 ### Adding New Registers
 
@@ -456,5 +678,27 @@ The main TPS25751 Arduino/PlatformIO project uses this MCP server for:
 - Looking up register information during development
 - Verifying register implementations against the TI manual
 - Understanding bit field meanings for debugging
+
+To add the USB PD specification beside the device servers, add this to the consumer's
+`.mcp.json` (for `lib/TPS25751`):
+
+```json
+"usb-pd-docs": {
+  "type": "stdio",
+  "command": "uv",
+  "args": ["--directory", "../device-register-mcp-server", "run", "server.py"],
+  "env": { "DEVICE_CONFIG": "specifications/USB_PD/specification.json" }
+}
+```
+
+and to its `.claude/settings.json` the four permissions `mcp__usb-pd-docs__search_register`,
+`mcp__usb-pd-docs__explain_bitfield`, `mcp__usb-pd-docs__get_register`, and
+`mcp__usb-pd-docs__list_registers`, plus `usb-pd-docs` in `enabledMcpjsonServers`.
+
+When a work order or a commit relies on a specification fact, cite it beside the TRM
+citation for the register, pasted from the tool's source line: "USB PD R3.3 V1.0, Table
+6.67 PPS Status Data Block (PPSSDB), page 197". Where it places a specification field
+inside a register, also cite the `spec_refs.json` entry, for example "77h bit 0 = SCEDB
+byte 10".
 
 Consumer library repos document their own use of this server in their own instruction files.
