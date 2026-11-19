@@ -1,0 +1,10 @@
+{
+  "kind": "specification",
+  "server_name": "example-spec-docs",
+  "device_name": "Example Widget Spec R1.2",
+  "uri_scheme": "examplespec",
+  "registers_file": "example_objects.json",
+  "schema_file": "example-object-schema.json",
+  "document_format": "usbif",
+  "tables": ["2.9", "2.10", "3.1"]
+}

@@ -12,6 +12,16 @@ Without --pdf, runs checks that need only the JSON:
   leaked-text   descriptions contain no template text (table titles, "(continued)", ...)
   line-break    descriptions and values contain no line breaks
 
+A specification's data objects (entries with no offset, see server.py) skip the
+offset-uniqueness, width, reset, and access-type checks, and add:
+  access        each field's static flag is a boolean, and the field has no
+                access_type or reset (a warning)
+  coverage      byte_field equals bit_field / 8; subfields lie inside their field
+                and do not overlap each other
+  values        binary, mask, hex, decimal, and range keys ('001b..011b') parse,
+                ranges run low to high, and masks are no wider than the field
+  unique        aliases name one object and do not repeat another object's name
+
 Findings explained by an entry in the device's known_document_issues.json
 (see document_issues.py) are reported as warnings, so a faithful transcription
 of a flawed document passes without the PDF.
@@ -126,7 +136,112 @@ def similarity(a: str, b: str) -> float:
 
 
 def reg_label(reg: dict[str, Any]) -> str:
+    """'48h Name' for a register; '6.34 Name' for a data object, which has a table, not an offset.
+
+    document_issues.matches() compares an issue's "register" against the start
+    of this label, so an issue names a data object by its table number.
+    """
+    if "offset" not in reg and "table" in reg:
+        return f"{reg['table']} {reg.get('name', '?')}"
     return f"{reg.get('offset', '?')} {reg.get('name', '?')}"
+
+
+SPEC_NUMBER_RE = re.compile(r"[01]+b|[0-9A-Fa-f]+h|\d+")
+SPEC_MASK_RE = re.compile(r"[01x]*x[01x]*b")
+
+
+def spec_number(text: str) -> tuple[int, str] | None:
+    """A specification value as (value, notation): '011b' -> (3, 'b'), '1Fh' -> (31, 'h'), '26' -> (26, '')."""
+    if not SPEC_NUMBER_RE.fullmatch(text):
+        return None
+    if re.fullmatch(r"[01]+b", text):
+        return int(text[:-1], 2), "b"
+    if text.endswith("h"):
+        return int(text[:-1], 16), "h"
+    return int(text), ""
+
+
+def spec_value_problem(key: str, n: int) -> str | None:
+    """Why a specification value key does not fit an n-bit field, or None when it does.
+
+    Keys are binary ('011b'), masks with x for any bit ('1xxb'), hex ('00FFh'),
+    decimal ('26'), or an inclusive range in one of those notations ('001b..011b').
+    """
+    if SPEC_MASK_RE.fullmatch(key):
+        digits = len(key) - 1
+        return f"value mask {key} has {digits} digits for {n} bit(s)" if digits > n else None
+    low_text, sep, high_text = key.partition("..")
+    low = spec_number(low_text)
+    high = spec_number(high_text) if sep else low
+    if low is None or high is None or (sep and low[1] != high[1]):
+        return f"value key {key!r} does not parse"
+    if low[0] > high[0]:
+        return f"value range {key} runs from high to low"
+    if high[0] >= 1 << n:
+        return f"value key {key} does not fit in {n} bit(s)"
+    return None
+
+
+def check_text(text: str | None, what: str, where: str, report: Report) -> None:
+    """Warn about template text leaked into, or a line break inside, one description or value."""
+    m = LEAK_RE.search(text or "")
+    if m:
+        report.warn("leaked-text", where, f"{what} contains template text {m.group(0)!r}")
+    if "\n" in (text or ""):
+        report.warn("line-break", where, f"{what} contains a line break; use a space")
+
+
+def check_spec_values(values: dict[str, str] | None, n: int, where: str, report: Report,
+                      context: str = "") -> None:
+    """Check a specification field's or subfield's value keys against its n-bit width."""
+    suffix = f" ({context})" if context else ""
+    for key, text in (values or {}).items():
+        problem = spec_value_problem(key, n)
+        if problem:
+            report.error("values", where, problem + suffix)
+        check_text(text, f"value {key}{suffix}", where, report)
+
+
+def check_object_field(fld: dict[str, Any], hi: int, lo: int, fname: str, report: Report) -> None:
+    """Checks for a specification field: static, byte_field, values, values_by_context, subfields."""
+    if not isinstance(fld.get("static"), bool):
+        report.error("access", fname, f"static must be true or false, not {fld.get('static')!r}")
+
+    if "byte_field" in fld:
+        try:
+            bhi, blo = bits(fld["byte_field"])
+        except ValueError:
+            report.error("coverage", fname, f"byte_field {fld['byte_field']!r} does not parse")
+        else:
+            if (8 * bhi + 7, 8 * blo) != (hi, lo):
+                report.error("coverage", fname,
+                             f"byte_field {fld['byte_field']} is bits {8 * bhi + 7}-{8 * blo}, "
+                             f"not bit_field {fld['bit_field']}")
+
+    n = hi - lo + 1
+    check_spec_values(fld.get("values"), n, fname, report)
+    for context, values in (fld.get("values_by_context") or {}).items():
+        check_spec_values(values, n, fname, report, context)
+
+    owner: dict[int, str] = {}
+    for sub in fld.get("subfields") or []:
+        sname = f"{fname} / [{sub.get('bit_field')}] {sub.get('name', '(unnamed)')}"
+        try:
+            shi, slo = bits(sub["bit_field"])
+        except (KeyError, ValueError):
+            report.error("coverage", sname, "subfield bit_field does not parse")
+            continue
+        if shi < slo:
+            report.error("coverage", sname, "subfield high bit is below low bit")
+            continue
+        if slo < lo or shi > hi:
+            report.error("coverage", sname, f"subfield lies outside its field's bits {hi}-{lo}")
+        for b in range(slo, shi + 1):
+            if b in owner:
+                report.error("coverage", sname, f"subfield bit {b} overlaps subfield {owner[b]}")
+            owner[b] = f"[{sub['bit_field']}]"
+        check_text(sub.get("description"), "subfield description", sname, report)
+        check_spec_values(sub.get("values"), shi - slo + 1, sname, report)
 
 
 # ---- checks on the JSON alone -----------------------------------------------
@@ -142,10 +257,27 @@ def check_schema(data: dict, schema_path: Path, report: Report) -> None:
         report.error("schema", path, err.message)
 
 
+def lookup_name(text: str) -> str:
+    """A name as the server looks it up: case, spaces, and underscores do not matter."""
+    return norm_name(text.replace("_", " "))
+
+
+def _check_alias_names(regs: list[dict], report: Report) -> None:
+    """Report an alias that repeats another entry's name, which the server would never reach."""
+    names = {lookup_name(r.get("name", "")): reg_label(r) for r in regs}
+    for reg in regs:
+        for alias in reg.get("aliases") or []:
+            other = names.get(lookup_name(alias))
+            if other and other != reg_label(reg):
+                report.error("unique", reg_label(reg), f"alias {alias} is the name of {other}")
+
+
 def check_structure(data: dict, report: Report) -> None:
     regs = data.get("registers", [])
     seen_off: dict[int, str] = {}
     seen_name: dict[str, str] = {}
+    seen_alias: dict[str, str] = {}
+    _check_alias_names(regs, report)
     for reg in regs:
         label = reg_label(reg)
         off = hex_value(reg.get("offset", ""))
@@ -157,7 +289,14 @@ def check_structure(data: dict, report: Report) -> None:
         if key in seen_name:
             report.error("unique", label, f"name also used by {seen_name[key]}")
         seen_name[key] = label
+        for alias in reg.get("aliases") or []:
+            akey = lookup_name(alias)
+            if akey in seen_alias:
+                report.error("unique", label, f"alias {alias} also used by {seen_alias[akey]}")
+            seen_alias[akey] = label
 
+        # An entry without an offset is a specification data object, as in server.py.
+        is_object = "offset" not in reg
         width = reg.get("width", 0)
         owner: dict[int, str] = {}
         composed = 0
@@ -173,11 +312,21 @@ def check_structure(data: dict, report: Report) -> None:
                 report.error("coverage", fname, "high bit is below low bit")
                 continue
             if hi >= width:
-                report.error("coverage", fname, f"bit {hi} is outside the {width}-bit register")
+                noun = "object" if is_object else "register"
+                report.error("coverage", fname, f"bit {hi} is outside the {width}-bit {noun}")
             for b in range(lo, hi + 1):
                 if b in owner:
                     report.error("coverage", fname, f"bit {b} overlaps {owner[b]}")
                 owner[b] = fld.get("name", "?")
+
+            if is_object:
+                # A data object's field has static in place of access_type and reset.
+                for key in ("access_type", "reset"):
+                    if key in fld:
+                        report.warn("access", fname, f"data object field has {key}; specifications use static")
+                check_text(fld.get("description"), "description", fname, report)
+                check_object_field(fld, hi, lo, fname, report)
+                continue
 
             access = fld.get("access_type", "")
             if access not in ACCESS_TYPES:

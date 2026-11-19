@@ -6,6 +6,10 @@ Generic MCP server for hardware device register documentation.
 Device identity is driven by a device.json manifest (or DEVICE_CONFIG env var).
 Defaults to TPS25751 when no manifest overrides are provided.
 
+A manifest with "kind": "specification" (a specification.json) serves the data
+objects a specification defines instead: entries identified by table number and
+aliases, with no address, reset, or access type, through the same four tools.
+
 Dependencies are declared in pyproject.toml and pinned in uv.lock. Launch with
 `uv --directory <this repo> run server.py` so uv uses this project's environment
 regardless of the caller's working directory.
@@ -53,12 +57,48 @@ DEFAULTS: Dict[str, Any] = {
     "i2c_protocol": "",
 }
 
+# Manifest "kind" values. A device (the default when "kind" is absent) has
+# registers at addresses; a specification defines data objects identified by
+# table number, with no address, reset value, or access type.
+KINDS = ("device", "specification")
+
+# A specification manifest must name these itself: it never inherits DEFAULTS,
+# which describe the TPS25751 (its files and I2C addresses).
+SPECIFICATION_REQUIRED_KEYS = (
+    "server_name", "device_name", "uri_scheme", "registers_file", "schema_file",
+)
+
+
+def load_specification_config(manifest: Dict[str, Any], manifest_path: Path) -> Dict[str, Any]:
+    """Return a specification manifest as the config, with no DEFAULTS merged.
+
+    Raises ValueError when the manifest lacks a key it must name itself.
+    """
+    missing = [k for k in SPECIFICATION_REQUIRED_KEYS if not manifest.get(k)]
+    if missing:
+        raise ValueError(
+            f"Specification manifest {manifest_path} must set {', '.join(missing)}; "
+            "a specification does not inherit device defaults."
+        )
+    logger.info(
+        f"Loaded specification config from {manifest_path}: "
+        f"specification={manifest['device_name']}"
+    )
+    return dict(manifest)
+
 
 def load_device_config() -> tuple[Dict[str, Any], Path]:
     """Load device configuration from manifest file.
 
     Returns (merged_config, manifest_dir) where manifest_dir is the directory
     containing the manifest file (or _SERVER_DIR if no manifest was found).
+    A device manifest is merged over DEFAULTS; a specification manifest
+    ("kind": "specification") is used as is.
+
+    Raises ValueError when DEVICE_CONFIG names a manifest that is missing or is
+    not valid JSON: serving TPS25751 defaults under another server's name would
+    answer with the wrong document. Only the default manifest (DEVICE_CONFIG
+    unset) falls back to DEFAULTS.
     """
     # Resolve manifest path from env var or default beside server.py
     env_path = os.environ.get("DEVICE_CONFIG")
@@ -66,6 +106,13 @@ def load_device_config() -> tuple[Dict[str, Any], Path]:
         manifest_path = Path(env_path)
         if not manifest_path.is_absolute():
             manifest_path = _SERVER_DIR / manifest_path
+        if not manifest_path.exists():
+            raise ValueError(f"DEVICE_CONFIG names {manifest_path}, which does not exist.")
+        try:
+            with open(manifest_path) as f:
+                json.load(f)
+        except (json.JSONDecodeError, OSError) as e:
+            raise ValueError(f"DEVICE_CONFIG names {manifest_path}, which cannot be read as JSON: {e}") from e
     else:
         # No DEVICE_CONFIG override: fall back to the TPS25751 device definition.
         manifest_path = _SERVER_DIR / "devices" / "tps25751" / "device.json"
@@ -77,6 +124,14 @@ def load_device_config() -> tuple[Dict[str, Any], Path]:
         try:
             with open(manifest_path) as f:
                 overrides = json.load(f)
+            kind = overrides.get("kind", "device")
+            if kind not in KINDS:
+                raise ValueError(
+                    f"Manifest {manifest_path} has kind {kind!r}; "
+                    f"expected one of {', '.join(KINDS)}."
+                )
+            if kind == "specification":
+                return load_specification_config(overrides, manifest_path), manifest_path.parent
             config.update(overrides)
             manifest_dir = manifest_path.parent
             logger.info(
@@ -116,11 +171,14 @@ SERVER_VERSION: str = read_server_version()
 _CONFIG, _MANIFEST_DIR = load_device_config()
 
 # Module globals set from config — these are referenced in f-string decorators below
+KIND: str = _CONFIG.get("kind", "device")
+IS_SPECIFICATION: bool = KIND == "specification"
 SERVER_NAME: str = _CONFIG["server_name"]
-DEVICE_NAME: str = _CONFIG["device_name"]
+DEVICE_NAME: str = _CONFIG["device_name"]  # the display name of a specification
 URI_SCHEME: str = _CONFIG["uri_scheme"]
-CLASS_PREFIX: str = _CONFIG["class_prefix"]
-I2C_ADDRESSES: List[str] = _CONFIG["i2c_addresses"]
+# Chip-only keys: a specification has no library class or I2C bus.
+CLASS_PREFIX: str = _CONFIG.get("class_prefix", "")
+I2C_ADDRESSES: List[str] = _CONFIG.get("i2c_addresses", [])
 I2C_PROTOCOL: str = _CONFIG.get("i2c_protocol", "")
 
 # Resolve file paths relative to manifest directory
@@ -180,40 +238,83 @@ def convert_hex_offset_to_address(offset: str) -> str:
     return f"0x{int(offset.rstrip('h'), 16):02X}"
 
 
+def format_span(span: str, unit: str = "bit") -> str:
+    """'3-1' -> 'bits 3:1', '5-5' -> 'bit 5'; with unit='byte', '1-0' -> 'bytes 1..0'."""
+    if "-" in span:
+        high, low = span.split("-")
+        if high == low:
+            return f"{unit} {high}"
+        return f"{unit}s {high}:{low}" if unit == "bit" else f"{unit}s {high}..{low}"
+    return f"{unit} {span}"
+
+
+def format_values(values: Dict[str, str] | None, label: str, indent: str) -> str:
+    """A 'Values:' block, one '<key>: <meaning>' line per value, or '' when there are none."""
+    if not values:
+        return ""
+    result = f"\n{indent}{label}:"
+    for value, value_desc in values.items():
+        result += f"\n{indent}  {value}: {value_desc}"
+    return result
+
+
+def format_subfield(subfield: Dict[str, Any]) -> str:
+    """One sub-field line under its field, e.g. '    Bits 2:1 PTF: <desc>', then its values."""
+    line = "\n    " + format_span(subfield.get("bit_field", "")).capitalize()
+    if subfield.get("name"):
+        line += f" {subfield['name']}"
+    if subfield.get("description"):
+        line += f": {subfield['description']}"
+    return line + format_values(subfield.get("values"), "Values", "      ")
+
+
 def format_bit_field_description(field: Dict[str, Any]) -> str:
-    """Format a field definition into a human-readable string."""
+    """Format a field definition into a human-readable string.
+
+    A register field carries an access type and a reset. A specification field
+    carries 'static' instead, and may add a byte range, values that depend on
+    context, and sub-fields defined inside its description.
+    """
     bit_field = field.get("bit_field", "")
     name = field.get("name", "")
     description = field.get("description", "")
     access_type = field.get("access_type", "")
 
-    if "-" in bit_field:
-        high, low = bit_field.split("-")
-        bit_desc = f"bit {high}" if high == low else f"bits {high}:{low}"
-    else:
-        bit_desc = f"bit {bit_field}"
+    bit_desc = format_span(bit_field)
+    if field.get("byte_field"):
+        bit_desc = f"{format_span(field['byte_field'], 'byte')}, {bit_desc}"
 
     reset = field.get("reset", "")
+    static = field.get("static")
     result = f"{name} ({bit_desc})"
-    tags = [t for t in (access_type, f"reset {reset}" if reset else "") if t]
+    tags = [t for t in (access_type,
+                        f"reset {reset}" if reset else "",
+                        f"static: {'yes' if static else 'no'}" if isinstance(static, bool) else "")
+            if t]
     if tags:
         result += f" [{', '.join(tags)}]"
     if description:
         result += f": {description}"
-    if field.get("values"):
-        result += "\n    Values:"
-        for value, value_desc in field["values"].items():
-            result += f"\n      {value}: {value_desc}"
+    result += format_values(field.get("values"), "Values", "    ")
+    for context, values in (field.get("values_by_context") or {}).items():
+        result += format_values(values, f"Values ({context})", "    ")
+    for subfield in field.get("subfields") or []:
+        result += format_subfield(subfield)
 
     return result
 
 
 def convert_registers_to_legacy_format(register_data: Dict[str, Any]) -> Dict[str, Any]:
-    """Convert JSON register format to the internal format expected by the server."""
+    """Convert JSON register format to the internal format expected by the server.
+
+    An entry without an offset is a specification data object: its address and
+    reset are None, and its table number and aliases identify it instead.
+    """
     legacy_registers = {}
     for register in register_data.get("registers", []):
         reg_name = register_key(register.get("name", ""))
-        address = convert_hex_offset_to_address(register.get("offset", "0h"))
+        is_object = "offset" not in register
+        address = None if is_object else convert_hex_offset_to_address(register["offset"])
         raw_fields = register.get("fields", [])
         fields = [format_bit_field_description(f) for f in raw_fields]
         legacy_registers[reg_name] = {
@@ -221,16 +322,38 @@ def convert_registers_to_legacy_format(register_data: Dict[str, Any]) -> Dict[st
             "description": register.get("description", ""),
             "fields": fields,
             "field_names": [f.get("name", "") for f in raw_fields],
+            # (parent field index, subfield name) for each named subfield; empty for devices.
+            "subfield_names": [(i, s["name"]) for i, f in enumerate(raw_fields)
+                               for s in f.get("subfields") or [] if s.get("name")],
             "width": register.get("width", 8),
-            "reset": register.get("reset", "0h"),
+            "reset": register.get("reset") if is_object else register.get("reset", "0h"),
             "source_page": register.get("source_page"),
+            "table": register.get("table"),
+            "aliases": list(register.get("aliases", [])),
         }
     return legacy_registers
 
 
-def format_source(document: Dict[str, Any] | None, page: int | None) -> str | None:
+def build_alias_index(registers: Dict[str, Any]) -> Dict[str, str]:
+    """Map each normalized alias to its entry's key, e.g. 'SCEDB' to the data block's name.
+
+    An alias never shadows an entry's own name.
+    """
+    index: Dict[str, str] = {}
+    for key, reg_info in registers.items():
+        for alias in reg_info["aliases"]:
+            alias_key = register_key(alias)
+            if alias_key not in registers:
+                index.setdefault(alias_key, key)
+    return index
+
+
+def format_source(document: Dict[str, Any] | None, page: int | None,
+                  table: str | None = None) -> str | None:
     """Describe where a register's data came from, e.g.
-    'SLVUCR8B (Rev. B, 2026-08), page 15'. None when nothing is recorded."""
+    'SLVUCR8B (Rev. B, 2026-08), page 15', or for a specification data object
+    'USB_PD_R3.3_V1.0 (Rev. 3.3, 2026-10-16), Table 6.34, page 159'.
+    None when nothing is recorded."""
     parts = []
     if document and document.get("id"):
         meta = []
@@ -239,6 +362,8 @@ def format_source(document: Dict[str, Any] | None, page: int | None) -> str | No
         if document.get("date"):
             meta.append(document["date"])
         parts.append(document["id"] + (f" ({', '.join(meta)})" if meta else ""))
+    if table:
+        parts.append(f"Table {table}")
     if page:
         parts.append(f"page {page}")
     return ", ".join(parts) or None
@@ -246,8 +371,31 @@ def format_source(document: Dict[str, Any] | None, page: int | None) -> str | No
 
 def source_line(reg_info: Dict[str, Any]) -> str:
     """'Source: <doc>, page N' plus a newline, or '' when nothing is recorded."""
-    source = format_source(DOCUMENT, reg_info.get("source_page"))
+    source = format_source(DOCUMENT, reg_info.get("source_page"), reg_info.get("table"))
     return f"Source: {source}\n" if source else ""
+
+
+def format_width(width: int) -> str:
+    """'32 bits (4 bytes)' for a data object's Width line."""
+    nbytes = -(-width // 8)
+    return f"{width} bits ({nbytes} {'byte' if nbytes == 1 else 'bytes'})"
+
+
+def object_title(key: str, reg_info: Dict[str, Any]) -> str:
+    """A data object's heading, e.g. 'ID_HEADER_VDO (Table 6.34)'."""
+    return f"{key} (Table {reg_info['table']})" if reg_info.get("table") else key
+
+
+def object_details(reg_info: Dict[str, Any]) -> str:
+    """Width, aliases, and source lines for a data object, each ending in a newline."""
+    aliases = f"Aliases: {', '.join(reg_info['aliases'])}\n" if reg_info["aliases"] else ""
+    return f"Width: {format_width(reg_info['width'])}\n{aliases}{source_line(reg_info)}"
+
+
+def table_sort_key(table: str | None) -> tuple:
+    """Order table numbers numerically: '6.9' before '6.10', and '6.34' before 'A.1'."""
+    parts = (table or "").split(".")
+    return tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in parts)
 
 
 def register_key(name: str) -> str:
@@ -283,8 +431,105 @@ def closest_fields(query: str, names: List[str], limit: int = 5, cutoff: float =
 # Load register data at startup
 _REGISTER_DATA = load_registers_from_json()
 REGISTERS = convert_registers_to_legacy_format(_REGISTER_DATA)
+# Normalized alias -> REGISTERS key (specification data objects only; empty for devices).
+ALIASES: Dict[str, str] = build_alias_index(REGISTERS)
 # Literature number, revision and date the register data was transcribed from.
 DOCUMENT: Dict[str, Any] | None = _REGISTER_DATA.get("document")
+
+# A query that is a table number, optionally preceded by the word "Table": "6.34", "Table A.1".
+TABLE_QUERY_RE = re.compile(r"^(table\s+)?([0-9A-Z]+(\.[0-9]+)+)$", re.IGNORECASE)
+
+
+def table_query(query: str) -> str | None:
+    """The table number a query names, upper-cased ('table a.1' -> 'A.1'), or None."""
+    m = TABLE_QUERY_RE.match(query.strip())
+    return m.group(2).upper() if m else None
+
+
+# Upper-cased table number -> REGISTERS key (specification data objects only; empty for devices).
+TABLES: Dict[str, str] = {
+    info["table"].upper(): key for key, info in REGISTERS.items()
+    if info["address"] is None and info.get("table")
+}
+
+
+def lookup_key(name: str) -> str | None:
+    """The REGISTERS key for a name, an alias, or a data object's table number, or None."""
+    key = register_key(name)
+    if key in REGISTERS:
+        return key
+    if key in ALIASES:
+        return ALIASES[key]
+    table = table_query(name)
+    return TABLES.get(table) if table else None
+
+
+def available_objects() -> List[str]:
+    """Data object names, sorted, each followed by its aliases, e.g. 'NAME (ALIAS)'."""
+    return [f"{key} ({', '.join(info['aliases'])})" if info["aliases"] else key
+            for key, info in sorted(REGISTERS.items())]
+
+
+def matches_object(query: str, key: str, reg_info: Dict[str, Any]) -> bool:
+    """Whether a search query names a data object by name, alias, table number, or description.
+
+    A query that is a table number ('6.34' or 'Table 6.34') matches only the table,
+    so '6.3' does not find a description that mentions 'Table 6.34'.
+    """
+    table = table_query(query)
+    if table:
+        return bool(reg_info.get("table")) and table == reg_info["table"].upper()
+    q = register_key(query)
+    return (q in key
+            or any(q in register_key(alias) for alias in reg_info["aliases"])
+            or query.lower() in reg_info["description"].lower())
+
+
+# Tool descriptions for a specification server. A device server keeps each
+# tool's docstring, so its descriptions do not change.
+SPECIFICATION_TOOL_DESCRIPTIONS: Dict[str, str] = {
+    "search_register": (
+        "Search for specification data objects by name, alias, table number, or keyword.\n"
+        "\n"
+        "Args:\n"
+        "    query: Data object name, alias, table number (e.g. \"6.34\" or \"Table 6.34\"),\n"
+        "        or search term\n"
+    ),
+    "explain_bitfield": (
+        "Get detailed information about a specific field within a data object.\n"
+        "\n"
+        "Shows the field's bit (and byte) positions, whether it is static, its\n"
+        "enumerated values, including values the specification gives per context,\n"
+        "and any sub-fields defined inside its description.\n"
+        "\n"
+        "Args:\n"
+        "    register: Data object name, alias, or table number (e.g. \"6.34\" or\n"
+        "        \"Table 6.34\"), case-insensitive\n"
+        "    field: Field or sub-field name, or part of the name\n"
+    ),
+    "list_registers": (
+        "List every data object with its table number, width and source page.\n"
+        "\n"
+        "One call gives the specification's data objects in table order: use it to\n"
+        "check sizes or find a name before calling get_register.\n"
+    ),
+    "get_register": (
+        "Exact lookup of a data object by name, alias, or table number (case-insensitive).\n"
+        "\n"
+        "Returns structured output: table number, width, aliases, the source\n"
+        "document revision, table and page, description, and all fields.\n"
+        "If not found, lists available data object names with their aliases.\n"
+        "\n"
+        "Args:\n"
+        "    name: Data object name or alias, with spaces or underscores, or its\n"
+        "        table number (e.g. \"6.34\" or \"Table 6.34\")\n"
+    ),
+}
+
+
+def tool_description(name: str) -> str | None:
+    """The specification description for a tool, or None to keep its docstring."""
+    return SPECIFICATION_TOOL_DESCRIPTIONS[name] if IS_SPECIFICATION else None
 
 
 # ---------------------------------------------------------------------------
@@ -295,9 +540,14 @@ DOCUMENT: Dict[str, Any] | None = _REGISTER_DATA.get("document")
 def registers_index_resource() -> str:
     """Index of all registers: name, address, and first line of description."""
     source = format_source(DOCUMENT, None)
-    lines = [f"{DEVICE_NAME} Register Index" + (f" (source: {source})" if source else "") + "\n"]
+    index = "Data Object Index" if IS_SPECIFICATION else "Register Index"
+    lines = [f"{DEVICE_NAME} {index}" + (f" (source: {source})" if source else "") + "\n"]
     for reg_name, reg_info in REGISTERS.items():
         first_line = reg_info["description"].split("\n")[0].split(".")[0].strip()
+        if reg_info["address"] is None:
+            summary = f": {first_line}" if first_line else ""
+            lines.append(f"  {reg_name} (Table {reg_info['table']}, {reg_info['width']} bits){summary}")
+            continue
         lines.append(f"  {reg_name} ({reg_info['address']}, {reg_info['width']} bits): {first_line}")
     return "\n".join(lines)
 
@@ -305,12 +555,22 @@ def registers_index_resource() -> str:
 @mcp.resource(f"{URI_SCHEME}://register/{{reg_name}}")
 def register_resource(reg_name: str) -> str:
     """Device register documentation resource."""
-    key = register_key(reg_name)
-    if key not in REGISTERS:
+    key = lookup_key(reg_name)
+    if key is None:
+        if IS_SPECIFICATION:
+            return (f"Unknown data object: {reg_name}. "
+                    f"Available data objects: {', '.join(available_objects())}")
         available = ", ".join(REGISTERS.keys())
         return f"Unknown register: {reg_name}. Available registers: {available}"
 
     reg_info = REGISTERS[key]
+    if reg_info["address"] is None:
+        description = f"Description: {reg_info['description']}\n\n" if reg_info["description"] else "\n"
+        fields_text = "\n".join(f"  • {f}" for f in reg_info["fields"])
+        return (f"{DEVICE_NAME} {object_title(key, reg_info)}\n\n"
+                f"{object_details(reg_info)}{description}"
+                f"Bit Fields:\n{fields_text}\n")
+
     # Derive class and variable names from CLASS_PREFIX + normalized key
     title_key = key.title().replace("_", "")
     class_name = f"{CLASS_PREFIX}{title_key}"
@@ -337,7 +597,6 @@ Header File: {class_name}.h
 """
 
 
-@mcp.resource(f"{URI_SCHEME}://config/i2c")
 def i2c_config_resource() -> str:
     """Device I2C configuration and protocol details."""
     addrs = "\n".join(
@@ -373,11 +632,16 @@ void setup() {{
 """
 
 
+# A specification has no I2C bus, so only a device serves config/i2c.
+if not IS_SPECIFICATION:
+    mcp.resource(f"{URI_SCHEME}://config/i2c")(i2c_config_resource)
+
+
 # ---------------------------------------------------------------------------
 # Tools
 # ---------------------------------------------------------------------------
 
-@mcp.tool()
+@mcp.tool(description=tool_description("search_register"))
 def search_register(query: str) -> str:
     """Search for device register information by name, address, or keyword.
 
@@ -388,6 +652,17 @@ def search_register(query: str) -> str:
     results: List[str] = []
 
     for reg_name, reg_info in REGISTERS.items():
+        if reg_info["address"] is None:
+            if matches_object(query, reg_name, reg_info):
+                fields_text = "\n".join(f"  • {f}" for f in reg_info["fields"])
+                description = f"{reg_info['description']}\n\n" if reg_info["description"] else "\n"
+                results.append(
+                    f"**{object_title(reg_name, reg_info)}**\n"
+                    f"{object_details(reg_info)}"
+                    f"{description}"
+                    f"Bit Fields:\n{fields_text}"
+                )
+            continue
         if (q in reg_name
                 or q in reg_info["address"].upper()
                 or q.lower() in reg_info["description"].lower()):
@@ -401,15 +676,18 @@ def search_register(query: str) -> str:
             )
 
     if not results:
+        if IS_SPECIFICATION:
+            return f"No data objects found matching query: {query}"
         return f"No registers found matching query: {query}"
 
+    kind = "Data Object" if IS_SPECIFICATION else "Register"
     return (
-        f"{DEVICE_NAME} Register Search Results for '{query}':\n\n"
+        f"{DEVICE_NAME} {kind} Search Results for '{query}':\n\n"
         + "\n\n---\n\n".join(results)
     )
 
 
-@mcp.tool()
+@mcp.tool(description=tool_description("explain_bitfield"))
 def explain_bitfield(register: str, field: str) -> str:
     """Get detailed information about a specific bit field within a register.
 
@@ -417,21 +695,32 @@ def explain_bitfield(register: str, field: str) -> str:
         register: Register name (e.g. STATUS, MODE, POWER_PATH_STATUS)
         field: Bit field name or part of the name (e.g. "Connection State", "Mode")
     """
-    key = register_key(register)
-    if key not in REGISTERS:
+    key = lookup_key(register)
+    if key is None:
+        if IS_SPECIFICATION:
+            return (f"Unknown data object: {register}. "
+                    f"Available data objects: {', '.join(available_objects())}")
         available = ", ".join(REGISTERS.keys())
         return f"Unknown register: {register}. Available registers: {available}"
 
     reg_info = REGISTERS[key]
+    is_object = reg_info["address"] is None
     indexes = [i for i, f in enumerate(reg_info["fields"]) if field.lower() in f.lower()]
     note = ""
 
     if not indexes:
-        close = closest_fields(field, reg_info["field_names"])
+        # Fuzzy candidates: every field name, then every named subfield, which
+        # selects its parent field. Devices have no subfields.
+        subfields = reg_info["subfield_names"]
+        candidates = reg_info["field_names"] + [name for _, name in subfields]
+        owners = list(range(len(reg_info["field_names"]))) + [parent for parent, _ in subfields]
+        close = list(dict.fromkeys(owners[i] for i in closest_fields(field, candidates)))
         if not close:
-            names = sorted({n for n in reg_info["field_names"] if n.upper() != "RESERVED"})
+            names = sorted({n for n in reg_info["field_names"] if n.upper() != "RESERVED"}
+                           | {f"{reg_info['field_names'][parent]} / {name}" for parent, name in subfields})
+            where = object_title(key, reg_info) if is_object else f"{key} register"
             return (
-                f"Field '{field}' not found in {key} register.\n"
+                f"Field '{field}' not found in {where}.\n"
                 f"Field names ({len(names)}, RESERVED omitted):\n"
                 + "\n".join(f"  • {n}" for n in names)
             )
@@ -444,6 +733,15 @@ def explain_bitfield(register: str, field: str) -> str:
     heading = (reg_info["field_names"][indexes[0]] if len(indexes) == 1
                else f"{len(indexes)} fields matching '{field}'")
     matching_text = "\n".join(f"  • {f}" for f in matching)
+    if is_object:
+        description = f"Description: {reg_info['description']}\n" if reg_info["description"] else ""
+        return (
+            f"{note}"
+            f"**{object_title(key, reg_info)}: {heading}**\n\n"
+            f"{source_line(reg_info)}"
+            f"{description}\n"
+            f"Matching Fields:\n{matching_text}"
+        )
     return (
         f"{note}"
         f"**{key} Register — {heading}**\n\n"
@@ -454,7 +752,7 @@ def explain_bitfield(register: str, field: str) -> str:
     )
 
 
-@mcp.tool()
+@mcp.tool(description=tool_description("list_registers"))
 def list_registers() -> str:
     """List every register with its address, width, reset value and source page.
 
@@ -462,6 +760,12 @@ def list_registers() -> str:
     before calling get_register.
     """
     source = format_source(DOCUMENT, None)
+    if IS_SPECIFICATION:
+        lines = [f"{DEVICE_NAME} data objects ({len(REGISTERS)})" + (f", source: {source}" if source else "")]
+        for reg_name, reg_info in sorted(REGISTERS.items(), key=lambda kv: table_sort_key(kv[1]["table"])):
+            page = f", p.{reg_info['source_page']}" if reg_info.get("source_page") else ""
+            lines.append(f"  Table {reg_info['table']}  {reg_name}  {format_width(reg_info['width'])}{page}")
+        return "\n".join(lines)
     lines = [f"{DEVICE_NAME} registers ({len(REGISTERS)})" + (f", source: {source}" if source else "")]
     for reg_name, reg_info in sorted(REGISTERS.items(), key=lambda kv: int(kv[1]["address"], 16)):
         page = f", p.{reg_info['source_page']}" if reg_info.get("source_page") else ""
@@ -472,7 +776,7 @@ def list_registers() -> str:
     return "\n".join(lines)
 
 
-@mcp.tool()
+@mcp.tool(description=tool_description("get_register"))
 def get_register(name: str) -> str:
     """Exact lookup of a register by name (case-insensitive).
 
@@ -483,8 +787,15 @@ def get_register(name: str) -> str:
     Args:
         name: Register name (e.g. "STATUS", "Mode", "POWER_PATH_STATUS")
     """
-    key = register_key(name)
-    if key not in REGISTERS:
+    key = lookup_key(name)
+    if key is None:
+        if IS_SPECIFICATION:
+            available = available_objects()
+            available_list = "\n".join(f"  • {r}" for r in available)
+            return (
+                f"Data object '{name}' not found.\n\n"
+                f"Available data objects ({len(available)}):\n{available_list}"
+            )
         available = sorted(REGISTERS.keys())
         available_list = "\n".join(f"  • {r}" for r in available)
         return (
@@ -494,6 +805,14 @@ def get_register(name: str) -> str:
 
     reg_info = REGISTERS[key]
     fields_text = "\n".join(f"  • {f}" for f in reg_info["fields"])
+    if reg_info["address"] is None:
+        description = f"Description: {reg_info['description']}\n\n" if reg_info["description"] else "\n"
+        return (
+            f"**{object_title(key, reg_info)}**\n\n"
+            f"{object_details(reg_info)}"
+            f"{description}"
+            f"Bit Fields:\n{fields_text}"
+        )
     return (
         f"**{key} Register**\n\n"
         f"Address: {reg_info['address']}\n"

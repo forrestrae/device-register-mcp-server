@@ -1,0 +1,145 @@
+{
+  "document": {
+    "id": "EXAMPLE_WIDGET_R1.2_V1.0",
+    "revision": "1.2",
+    "version": "1.0",
+    "date": "2026-01-15",
+    "title": "Example Widget Interface Specification, Release 1.2, Version 1.0"
+  },
+  "registers": [
+    {
+      "name": "Widget Alert Object",
+      "table": "3.1",
+      "width": 32,
+      "source_page": 21,
+      "fields": [
+        {
+          "bit_field": "31-1",
+          "name": "Reserved",
+          "static": false,
+          "description": "Shall be set to zero."
+        },
+        {
+          "bit_field": "0-0",
+          "name": "Alert Pending",
+          "static": false,
+          "values": {
+            "0b": "No alert",
+            "1b": "An alert is waiting to be read"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Widget Capability Data Block",
+      "table": "2.10",
+      "width": 32,
+      "source_page": 14,
+      "aliases": ["WCDB"],
+      "description": "Describes what a widget can do. Sent in reply to a Get_Widget_Capability request; the widget's present state is in Table 2.9.",
+      "fields": [
+        {
+          "bit_field": "15-0",
+          "byte_field": "1-0",
+          "name": "Max Load",
+          "static": true,
+          "description": "Maximum load in 0.1 N units."
+        },
+        {
+          "bit_field": "23-16",
+          "byte_field": "2-2",
+          "name": "Feature Flags",
+          "static": true,
+          "description": "Optional features the widget supports.",
+          "subfields": [
+            {
+              "bit_field": "19-17",
+              "name": "Cooling Mode",
+              "description": "How the widget sheds heat.",
+              "values": {
+                "000b": "None",
+                "001b..011b": "Passive, levels 1 to 3",
+                "1xxb": "Active"
+              }
+            },
+            {
+              "bit_field": "16-16",
+              "description": "Self test supported.",
+              "values": {
+                "0b": "No",
+                "1b": "Yes"
+              }
+            }
+          ]
+        },
+        {
+          "bit_field": "31-24",
+          "byte_field": "3-3",
+          "name": "Spin Limit",
+          "static": true,
+          "description": "Highest spin rate in 10 rpm units.",
+          "values": {
+            "0": "Spin not supported",
+            "1..250": "Spin limit",
+            "251..255": "Reserved, Shall Not be used"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Widget Status Object",
+      "table": "2.9",
+      "width": 32,
+      "source_page": 12,
+      "description": "Reports a widget's present state.",
+      "fields": [
+        {
+          "bit_field": "31-28",
+          "name": "Widget Version",
+          "static": true,
+          "values": {
+            "0000b": "Version 1.0",
+            "0001b": "Version 1.1",
+            "0010b..1111b": "Reserved, Shall Not be used"
+          }
+        },
+        {
+          "bit_field": "27-24",
+          "name": "Widget Class",
+          "static": true,
+          "description": "The encoding depends on which port reports the object.",
+          "values_by_context": {
+            "Primary Port": {
+              "0001b": "Gadget",
+              "0010b": "Gizmo"
+            },
+            "Secondary Port": {
+              "0001b": "Sprocket",
+              "xx1xb": "Any coupled class"
+            }
+          }
+        },
+        {
+          "bit_field": "23-16",
+          "name": "Battery Charge",
+          "static": false,
+          "description": "Present charge in percent.",
+          "values": {
+            "0..100": "Charge in percent",
+            "FFh": "Charge unknown"
+          }
+        },
+        {
+          "bit_field": "15-0",
+          "name": "Widget Serial",
+          "static": true,
+          "values": {
+            "0000h": "Not assigned",
+            "0001h..FFFEh": "Serial number",
+            "FFFFh": "Unknown"
+          }
+        }
+      ]
+    }
+  ]
+}
