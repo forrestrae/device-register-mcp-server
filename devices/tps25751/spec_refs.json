@@ -1,0 +1,230 @@
+{
+  "spec": "USB_PD",
+  "refs": [
+    {
+      "register": "48h",
+      "register_name": "Received SOP Identity Data Object",
+      "bits": "39-8",
+      "table": "6.34",
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "VDO 1 is the ID Header VDO."
+    },
+    {
+      "register": "48h",
+      "register_name": "Received SOP Identity Data Object",
+      "bits": "71-40",
+      "table": "6.38",
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "VDO 2 is the Cert Stat VDO."
+    },
+    {
+      "register": "48h",
+      "register_name": "Received SOP Identity Data Object",
+      "bits": "103-72",
+      "table": "6.39",
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "VDO 3 is the Product VDO."
+    },
+    {
+      "register": "48h",
+      "register_name": "Received SOP Identity Data Object",
+      "bits": "135-104",
+      "table": [
+        "6.40",
+        "6.41",
+        "6.42",
+        "6.43",
+        "6.44",
+        "6.53"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "VDO 4 holds a Product Type VDO; the ID Header's Product Type and the VDO Version select which table applies."
+    },
+    {
+      "register": "48h",
+      "register_name": "Received SOP Identity Data Object",
+      "bits": "167-136",
+      "table": [
+        "6.40",
+        "6.41",
+        "6.42",
+        "6.43",
+        "6.44",
+        "6.53"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "VDO 5 holds a Product Type VDO; the ID Header's Product Type and the VDO Version select which table applies."
+    },
+    {
+      "register": "48h",
+      "register_name": "Received SOP Identity Data Object",
+      "bits": "199-168",
+      "table": [
+        "6.40",
+        "6.41",
+        "6.42",
+        "6.43",
+        "6.44",
+        "6.53"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "VDO 6 holds a Product Type VDO; the ID Header's Product Type and the VDO Version select which table applies."
+    },
+    {
+      "register": "77h",
+      "register_name": "Tx Source Capabilities Extended Data Block",
+      "bits": "119-0",
+      "table": "6.59",
+      "object_bits": "199-80",
+      "partial_fits": [
+        "Source PDP"
+      ],
+      "reserved_over_data": [
+        "119-111"
+      ],
+      "note": "TPS byte 0 is SCEDB byte 10; the device omits SCEDB bytes 0..9 (VID, PID, XID, FW, HW). Source PDP (110-104) is 7 bits inside SPR Source PDP Rating (bits 191-184), and RESERVED 119-111 overlaps SPR Source PDP bit 7 and the EPR Source PDP Rating. TRM issue 77h-gate-bit-name concerns the description's enable-bit name."
+    },
+    {
+      "register": "78h",
+      "register_name": "TX Source Info",
+      "bits": "31-0",
+      "table": "6.29",
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "Bits 31-0 are SIDO1, the PDP in 1 W steps. TRM issue 78h-port-type-words: the TRM does not say how the two words relate; Tables 6.29 and 6.30 define them as SIDO1 and SIDO2."
+    },
+    {
+      "register": "78h",
+      "register_name": "TX Source Info",
+      "bits": "63-32",
+      "table": "6.30",
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "Bits 63-32 are SIDO2, the PDP in 0.5 W steps. TRM issue 78h-port-type-words: the TRM does not say how the two words relate; Tables 6.29 and 6.30 define them as SIDO1 and SIDO2."
+    },
+    {
+      "register": "7Ah",
+      "register_name": "Transmitted PPS Status Data Block",
+      "bits": "31-0",
+      "table": "6.67",
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "TRM issue 7Ah-description-and-PTF: the description says BSDO, and the TRM leaves PTF value 00b undefined. Table 6.67 defines PTF 00b as Not Supported."
+    },
+    {
+      "register": "7Bh",
+      "register_name": "Transmitted Battery Status Data Objects (BSDO)",
+      "bits": "31-0",
+      "table": "6.24",
+      "object_bits": "31-0",
+      "partial_fits": [
+        "Battery 0 Battery Info"
+      ],
+      "reserved_over_data": [],
+      "note": "Battery Info (bits 15-8 of the object) spans Reserved, Battery Charging Status, Battery Present, and Invalid Battery Reference."
+    },
+    {
+      "register": "7Bh",
+      "register_name": "Transmitted Battery Status Data Objects (BSDO)",
+      "bits": "63-32",
+      "table": "6.24",
+      "object_bits": "31-0",
+      "partial_fits": [
+        "Battery 1 Battery Info"
+      ],
+      "reserved_over_data": [],
+      "note": "Battery Info (bits 15-8 of the object) spans Reserved, Battery Charging Status, Battery Present, and Invalid Battery Reference."
+    },
+    {
+      "register": "7Bh",
+      "register_name": "Transmitted Battery Status Data Objects (BSDO)",
+      "bits": "95-64",
+      "table": "6.24",
+      "object_bits": "31-0",
+      "partial_fits": [
+        "Battery 2 Battery Info"
+      ],
+      "reserved_over_data": [],
+      "note": "Battery Info (bits 15-8 of the object) spans Reserved, Battery Charging Status, Battery Present, and Invalid Battery Reference."
+    },
+    {
+      "register": "7Bh",
+      "register_name": "Transmitted Battery Status Data Objects (BSDO)",
+      "bits": "127-96",
+      "table": "6.24",
+      "object_bits": "31-0",
+      "partial_fits": [
+        "Battery 3 Battery Info"
+      ],
+      "reserved_over_data": [],
+      "note": "TRM issue 7Bh-battery-3-name: bits 127-112 are named Battery 3 Present Info instead of Present Capacity. Battery Info (bits 15-8 of the object) spans Reserved, Battery Charging Status, Battery Present, and Invalid Battery Reference."
+    },
+    {
+      "register": "7Dh",
+      "register_name": "Tx Battery Capabilities",
+      "bits": "71-0",
+      "table": "6.64",
+      "object_bits": "71-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "Field names repeat across batteries (TRM issue 7Dh-battery-3-labels)."
+    },
+    {
+      "register": "7Dh",
+      "register_name": "Tx Battery Capabilities",
+      "bits": "143-72",
+      "table": "6.64",
+      "object_bits": "71-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "Field names repeat across batteries (TRM issue 7Dh-battery-3-labels)."
+    },
+    {
+      "register": "7Dh",
+      "register_name": "Tx Battery Capabilities",
+      "bits": "215-144",
+      "table": "6.64",
+      "object_bits": "71-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "Field names repeat across batteries (TRM issue 7Dh-battery-3-labels)."
+    },
+    {
+      "register": "7Dh",
+      "register_name": "Tx Battery Capabilities",
+      "bits": "287-216",
+      "table": "6.64",
+      "object_bits": "71-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "TRM issue 7Dh-battery-3-labels: field names repeat across batteries, and the TRM labels these bits as battery index 0."
+    },
+    {
+      "register": "7Eh",
+      "register_name": "Transmit Sink Capabilities Extended Data Block",
+      "bits": "111-0",
+      "table": "6.70",
+      "object_bits": "191-80",
+      "partial_fits": [],
+      "reserved_over_data": [
+        "111-88"
+      ],
+      "note": "TPS byte 0 is SKEDB byte 10; the device omits SKEDB bytes 0..9 (VID, PID, XID, FW, HW). Sink Maximum PDP (87-80) maps to SPR Sink Maximum PDP; RESERVED 111-88 covers the EPR Sink PDP bytes."
+    }
+  ]
+}
