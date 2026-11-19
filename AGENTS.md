@@ -704,13 +704,86 @@ Add new register entries to the JSON file following the schema:
 
 ## Integration with Main Project
 
-The main TPS25751 Arduino/PlatformIO project uses this MCP server for:
-- Looking up register information during development
-- Verifying register implementations against the TI manual
-- Understanding bit field meanings for debugging
+Consumer library repos use these servers to look up register and data-object
+information during development, to verify their register code against the source
+document, and to understand bit fields while debugging. Each server below is added on
+its own, so a repo adds only the ones it needs.
 
-To add the USB PD specification beside the device servers, add this to the consumer's
-`.mcp.json` (for `lib/TPS25751`):
+The examples assume the sibling-checkout layout under a common `lib/`, so
+`--directory ../device-register-mcp-server` points at this repo. Adding a server takes
+three edits in the consumer repo:
+
+1. Its entry under `mcpServers` in `.mcp.json`.
+2. Its name in `enabledMcpjsonServers` in `.claude/settings.json`. Without it the server
+   does not load in that repo, even with the `.mcp.json` entry.
+3. Its four tools in `permissions.allow` in `.claude/settings.json`, so they run without
+   a permission prompt.
+
+### TPS25751 registers (`tps25751-docs`)
+
+The TPS25751 USB-C PD controller's own registers, from the TI technical reference
+manual. Used by `lib/TPS25751`.
+
+`.mcp.json`:
+
+```json
+"tps25751-docs": {
+  "type": "stdio",
+  "command": "uv",
+  "args": ["--directory", "../device-register-mcp-server", "run", "server.py"],
+  "env": { "DEVICE_CONFIG": "devices/tps25751/device.json" }
+}
+```
+
+`.claude/settings.json`, in `permissions.allow`:
+
+```json
+"mcp__tps25751-docs__search_register",
+"mcp__tps25751-docs__explain_bitfield",
+"mcp__tps25751-docs__get_register",
+"mcp__tps25751-docs__list_registers"
+```
+
+and `"tps25751-docs"` in `enabledMcpjsonServers`.
+
+### BQ25798 registers (`bq25798-docs`)
+
+The BQ25798 buck-boost charger's registers, from the TI datasheet. Used by
+`lib/BQ25798`, and by TPS25751 work that reaches the charger over the TPS25751's I2Cc
+bus.
+
+`.mcp.json`:
+
+```json
+"bq25798-docs": {
+  "type": "stdio",
+  "command": "uv",
+  "args": ["--directory", "../device-register-mcp-server", "run", "server.py"],
+  "env": { "DEVICE_CONFIG": "devices/bq25798/device.json" }
+}
+```
+
+`.claude/settings.json`, in `permissions.allow`:
+
+```json
+"mcp__bq25798-docs__search_register",
+"mcp__bq25798-docs__explain_bitfield",
+"mcp__bq25798-docs__get_register",
+"mcp__bq25798-docs__list_registers"
+```
+
+and `"bq25798-docs"` in `enabledMcpjsonServers`.
+
+### USB PD data objects (`usb-pd-docs`)
+
+The data objects of the USB Power Delivery specification, R3.3 V1.0: the Discover
+Identity VDOs, Source_Info, battery status and capability, PPS status, and the Source
+and Sink Capabilities Extended Data Blocks. Used by `lib/TPS25751`, whose registers 48h,
+77h, 78h, 7Ah, 7Bh, 7Dh, and 7Eh carry these objects. It pairs with `tps25751-docs`:
+that server's output names the object and bits a register carries (from
+`devices/tps25751/spec_refs.json`), and this one gives the object's fields and values.
+
+`.mcp.json`:
 
 ```json
 "usb-pd-docs": {
@@ -721,10 +794,7 @@ To add the USB PD specification beside the device servers, add this to the consu
 }
 ```
 
-The `.mcp.json` entry alone is not enough. The consumer's `.claude/settings.json` must
-also list `usb-pd-docs` in `enabledMcpjsonServers`, or the server does not load in that
-repo, and should allow its four tools so they run without a permission prompt. Add these
-to `permissions.allow`:
+`.claude/settings.json`, in `permissions.allow`:
 
 ```json
 "mcp__usb-pd-docs__search_register",
@@ -733,7 +803,18 @@ to `permissions.allow`:
 "mcp__usb-pd-docs__list_registers"
 ```
 
-and add the server beside the device server already there:
+and `"usb-pd-docs"` in `enabledMcpjsonServers`.
+
+When a work order or a commit relies on a specification fact, cite it beside the TRM
+citation for the register, pasted from the tool's source line: "USB PD R3.3 V1.0, Table
+6.67 PPS Status Data Block (PPSSDB), page 197". Where it places a specification field
+inside a register, also cite the `spec_refs.json` entry, for example "77h bit 0 = SCEDB
+byte 10".
+
+### More than one server
+
+`enabledMcpjsonServers` lists every server the repo uses. For example, `lib/TPS25751`
+with its own registers and the USB PD objects:
 
 ```json
 "enabledMcpjsonServers": [
@@ -741,11 +822,5 @@ and add the server beside the device server already there:
   "usb-pd-docs"
 ]
 ```
-
-When a work order or a commit relies on a specification fact, cite it beside the TRM
-citation for the register, pasted from the tool's source line: "USB PD R3.3 V1.0, Table
-6.67 PPS Status Data Block (PPSSDB), page 197". Where it places a specification field
-inside a register, also cite the `spec_refs.json` entry, for example "77h bit 0 = SCEDB
-byte 10".
 
 Consumer library repos document their own use of this server in their own instruction files.
