@@ -276,6 +276,42 @@
           "text": "0001h..FFFEh - Battery's last full charge capacity in 0.1 WH"
         }
       ]
+    },
+    {
+      "id": "2.2-references-spelling",
+      "document": "USB_PD_R3.3_V1.0",
+      "page": 28,
+      "check": "text",
+      "severity": "S3-Minor",
+      "summary": "Table 2.3 Document References: \"Power Deliver\" and \"Revsion\" in the [PD] and [PD2] entries",
+      "description": "Section 2.2, Related Documents, Table 2.3 Document References, page 28. The [PD] and [PD2] entries both read \"Universal Serial Bus Power Deliver Specification\", which should read \"Power Delivery\". The [PD2] entry also reads \"Revsion 2.0 Version 1.3\", which should read \"Revision\".",
+      "status": "open",
+      "evidence": [
+        {
+          "page": 28,
+          "text": "[PD] Universal Serial Bus Power Deliver Specification, Revision 3.3 Version 1.0."
+        },
+        {
+          "page": 28,
+          "text": "[PD2] Universal Serial Bus Power Deliver Specification, Revsion 2.0 Version 1.3."
+        }
+      ]
+    },
+    {
+      "id": "7.9-update-revsion",
+      "document": "USB_PD_R3.3_V1.0",
+      "page": 226,
+      "check": "text",
+      "severity": "S3-Minor",
+      "summary": "Table 7.9 Alert Message Sequences: Event Type \"Update Revsion\"",
+      "description": "Section 7.14.1, Alert Types, Table 7.9 Alert Message Sequences, page 226 (the table starts on page 225). The Event Type in the row whose Updated Message Contents is Revision and Recommended AMS is Get Revision reads \"Update Revsion\", which should read \"Update Revision\".",
+      "status": "open",
+      "evidence": [
+        {
+          "page": 226,
+          "text": "Update Revsion"
+        }
+      ]
     }
   ]
 }
