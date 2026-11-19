@@ -691,9 +691,26 @@ To add the USB PD specification beside the device servers, add this to the consu
 }
 ```
 
-and to its `.claude/settings.json` the four permissions `mcp__usb-pd-docs__search_register`,
-`mcp__usb-pd-docs__explain_bitfield`, `mcp__usb-pd-docs__get_register`, and
-`mcp__usb-pd-docs__list_registers`, plus `usb-pd-docs` in `enabledMcpjsonServers`.
+The `.mcp.json` entry alone is not enough. The consumer's `.claude/settings.json` must
+also list `usb-pd-docs` in `enabledMcpjsonServers`, or the server does not load in that
+repo, and should allow its four tools so they run without a permission prompt. Add these
+to `permissions.allow`:
+
+```json
+"mcp__usb-pd-docs__search_register",
+"mcp__usb-pd-docs__explain_bitfield",
+"mcp__usb-pd-docs__get_register",
+"mcp__usb-pd-docs__list_registers"
+```
+
+and add the server beside the device server already there:
+
+```json
+"enabledMcpjsonServers": [
+  "tps25751-docs",
+  "usb-pd-docs"
+]
+```
 
 When a work order or a commit relies on a specification fact, cite it beside the TRM
 citation for the register, pasted from the tool's source line: "USB PD R3.3 V1.0, Table
