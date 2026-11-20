@@ -23,7 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from table_numbers import table_sort_key  # noqa: E402
-from validate_registers import bits, hex_value, norm_name, norm_prose, similarity  # noqa: E402
+from validate_registers import bits, hex_value, norm_name, norm_prose, norm_spec_prose, similarity  # noqa: E402
 
 PROSE_SAME = 0.97
 
@@ -56,13 +56,23 @@ def _fmt_value(v: int | str) -> str:
     return f"{v:X}h" if isinstance(v, int) else v
 
 
+def _reworded(a: str | None, b: str | None, as_written: bool) -> bool:
+    """Prose changed. A data object counts any difference left after normalizing; a device
+    register only a change below the similarity threshold."""
+    if as_written:
+        return norm_spec_prose(a) != norm_spec_prose(b)
+    return similarity(norm_prose(a or ""), norm_prose(b or "")) < PROSE_SAME
+
+
 def _value_parts(old: dict | None, new: dict | None, what: str = "values",
                  as_written: bool = False) -> list[str]:
-    """Value changes, matched by number. A register prints keys as hex; a data object
-    (as_written) prints them as the document writes them, such as 111b."""
-    va = {_value_key(x): y for x, y in (old or {}).items()}
-    vb = {_value_key(x): y for x, y in (new or {}).items()}
-    written = {_value_key(x): x for x in [*(old or {}), *(new or {})]}
+    """Value changes. A register matches keys by number and prints them as hex; a data
+    object (as_written) matches them exactly as the document writes them, such as 111b,
+    so 00b -> 0h is one key removed and one added."""
+    key = (lambda x: x.strip()) if as_written else _value_key
+    va = {key(x): y for x, y in (old or {}).items()}
+    vb = {key(x): y for x, y in (new or {}).items()}
+    written = {key(x): x for x in [*(old or {}), *(new or {})]}
 
     def show(v: int | str) -> str:
         return written[v] if as_written else _fmt_value(v)
@@ -74,19 +84,23 @@ def _value_parts(old: dict | None, new: dict | None, what: str = "values",
         parts.append(f"{what} added " + ", ".join(f"{show(v)}={vb[v]!r}" for v in plus))
     if minus:
         parts.append(f"{what} removed " + ", ".join(show(v) for v in minus))
-    reworded = [v for v in set(va) & set(vb) if similarity(norm_prose(va[v]), norm_prose(vb[v])) < PROSE_SAME]
+    reworded = [v for v in set(va) & set(vb) if _reworded(va[v], vb[v], as_written)]
     if reworded:
         parts.append(f"{what} reworded " + ", ".join(show(v) for v in sorted(reworded, key=_value_order)))
     return parts
 
 
-def _object_parts(f: dict, g: dict) -> list[str]:
-    """Changes in the keys only data object fields carry."""
+def _object_parts(f: dict, g: dict, show_prose: bool) -> tuple[list[str], int]:
+    """Changes in the keys only data object fields carry, and how many sub-field
+    descriptions were reworded."""
     parts = []
+    reworded = 0
     if f.get("static") != g.get("static"):
         parts.append(f"static {f.get('static')} -> {g.get('static')}")
     if f.get("byte_field") != g.get("byte_field"):
         parts.append(f"bytes {f.get('byte_field')} -> {g.get('byte_field')}")
+    if f.get("source_page") != g.get("source_page"):
+        parts.append(f"source_page {f.get('source_page')} -> {g.get('source_page')}")
     ca, cb = f.get("values_by_context") or {}, g.get("values_by_context") or {}
     for ctx in sorted(set(ca) | set(cb)):
         if ctx not in ca:
@@ -108,7 +122,11 @@ def _object_parts(f: dict, g: dict) -> list[str]:
             if norm_name(s.get("name", "")) != norm_name(u.get("name", "")):
                 parts.append(f"{label} name {s.get('name')!r} -> {u.get('name')!r}")
             parts += _value_parts(s.get("values"), u.get("values"), f"{label} values", as_written=True)
-    return parts
+            if _reworded(s.get("description"), u.get("description"), True):
+                reworded += 1
+                if show_prose:
+                    parts.append(f"{label} description {s.get('description', '')!r} -> {u.get('description', '')!r}")
+    return parts, reworded
 
 
 def diff(old: dict, new: dict, show_prose: bool) -> list[str]:
@@ -140,7 +158,7 @@ def diff(old: dict, new: dict, show_prose: bool) -> list[str]:
             lines.append(f"reset: {ra.get('reset')} -> {rb.get('reset')}")
         if (ra.get("aliases") or []) != (rb.get("aliases") or []):
             lines.append(f"aliases: {ra.get('aliases') or []} -> {rb.get('aliases') or []}")
-        if similarity(norm_prose(ra.get("description", "")), norm_prose(rb.get("description", ""))) < PROSE_SAME:
+        if _reworded(ra.get("description", ""), rb.get("description", ""), "offset" not in rb):
             prose_changes += 1
             if show_prose:
                 lines.append(f"description: {ra.get('description', '')!r}\n      -> {rb.get('description', '')!r}")
@@ -169,8 +187,10 @@ def diff(old: dict, new: dict, show_prose: bool) -> list[str]:
             is_object = "offset" not in rb
             parts += _value_parts(f.get("values"), g.get("values"), as_written=is_object)
             if is_object:
-                parts += _object_parts(f, g)
-            if similarity(norm_prose(f.get("description", "")), norm_prose(g.get("description", ""))) < PROSE_SAME:
+                more, n = _object_parts(f, g, show_prose)
+                parts += more
+                prose_changes += n
+            if _reworded(f.get("description", ""), g.get("description", ""), is_object):
                 prose_changes += 1
                 if show_prose:
                     parts.append(f"description {f.get('description', '')!r} -> {g.get('description', '')!r}")

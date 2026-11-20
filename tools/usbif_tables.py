@@ -12,8 +12,19 @@ and a data block numbers bytes instead of bits:
   Table 6.59. Source Capabilities Extended Data Block (SCEDB)
   | Byte(s) | Field Name | Static | Description |
 
+Other tables on the same grid name the columns differently ("Field",
+"Parameter") and are recognised by role: the first word is Bit(s) or Byte(s),
+the last is Description, a Static or Static? column sits before it, and the
+words between the first and the Static column name the field. A header with no
+Static column ("Bit(s) Field Description") is not read, and a wanted table
+that has one is a problem, not a missing table.
+
 A table that continues on the next page repeats the header row without the
-title. It ends at the next section heading, table title, or left-margin note.
+title. It ends at the next section heading, table title, or left-margin note,
+or at body text under it. A line whose first cell is not a range but that is a
+row anyway (a variable-length "N...4" row, "B3...0" in a Byte(s) table) is a
+problem, not the end of the table; "B19...10" in a Bit(s) table is read as
+bits 19..10, since the specification writes bit numbers as B<n> ("bits B14...0").
 
 The table rules are not reliable in the text layer, so words are assigned to
 columns by their x position against the header row, and rows start where the
@@ -137,6 +148,21 @@ def parse_range(text: str) -> tuple[int, int] | None:
     hi = int(m.group(1))
     lo = int(m.group(2)) if m.group(2) is not None else hi
     return hi, lo
+
+
+def parse_cell(text: str, unit: str) -> tuple[int, int] | None:
+    """The range in a first-column cell of a table counting in unit ('bit' or 'byte').
+
+    A plain range ('31...16', '8') is read as parse_range does. In a Bit(s)
+    column a leading B is accepted too ('B19...10'): the specification writes
+    bit numbers as B<n> in its prose and figures ('bits B14...0', 'B31..B30',
+    '(B7..0)'), so in a Bit(s) column the prefix names the same bits. In a
+    Byte(s) column it would be ambiguous, so it is not read. Anything else, such
+    as the variable-length 'N...4', is None.
+    """
+    if unit == "bit" and re.match(r"B\d", text.strip()):
+        text = text.strip()[1:]
+    return parse_range(text)
 
 
 def parse_value(text: str) -> tuple[str, str] | None:
@@ -303,14 +329,34 @@ class Columns:
         return cells
 
 
-def header_columns(line: Line) -> Columns | None:
-    """Column positions from a 'Bit(s) | Field Name | Static | Description' header row."""
+UNIT_HEADERS = {"Bit(s)": "bit", "Byte(s)": "byte"}
+STATIC_HEADERS = ("Static", "Static?")
+
+
+def looks_like_header(line: Line) -> bool:
+    """Whether a line is the header row of a field table, in any layout: it opens
+    with Bit(s) or Byte(s), has more than one column, and closes with Description."""
     words = [w["text"] for w in line.words]
-    if (len(words) != 5 or words[0] not in ("Bit(s)", "Byte(s)") or words[1:3] != ["Field", "Name"]
-            or words[3] not in ("Static", "Static?") or words[4] != "Description"):
+    return len(words) >= 3 and words[0] in UNIT_HEADERS and words[-1] == "Description"
+
+
+def header_columns(line: Line) -> Columns | None:
+    """Column positions from a field table's header row, recognised by role.
+
+    The first word is Bit(s) or Byte(s), the last is Description, and the word
+    before it is Static or Static?. The words between the first and the Static
+    column are the name column's header (Field Name, Field, Parameter). Each
+    column starts at its first word. None for any other row, including a header
+    row with no Static column ('Bit(s) Field Description'), whose rows would
+    have no static value to record.
+    """
+    if not looks_like_header(line):
+        return None
+    words = [w["text"] for w in line.words]
+    if len(words) < 4 or words[-2] not in STATIC_HEADERS:
         return None
     x = [w["x0"] for w in line.words]
-    return Columns("bit" if words[0] == "Bit(s)" else "byte", (x[0], x[1], x[3], x[4]))
+    return Columns(UNIT_HEADERS[words[0]], (x[0], x[1], x[-2], x[-1]))
 
 
 # ---- description cells ------------------------------------------------------------
@@ -503,9 +549,49 @@ class Row:
     description: list[CellLine] = field(default_factory=list)
 
 
-def _rows(lines: list[Line], start: int, cols: Columns) -> list[Row]:
-    """Rows of the table whose header row is lines[start - 1], across pages."""
+# A word reading Yes or No whose left edge is this close to the Static column's
+# marks a table row; running text does not line up with the columns.
+STATIC_ALIGNMENT = 2.0
+# A first cell that sits this close to the first column's edge is aligned with
+# the column, as a row's range is; body text starts 2.2 pt further left.
+FIRST_CELL_ALIGNMENT = 1.0
+# The shape of a range that is not a range: one token with a letter and digits
+# around the dots ('N...4', 'B3...0') or a letter and a number ('B19').
+RANGE_SHAPE_RE = re.compile(r"[A-Za-z]{1,2}\d*\.{2,3}\d+|\d+\.{2,3}[A-Za-z]{1,2}|[A-Za-z]{1,2}\d+")
+
+
+def _is_unreadable_row(line: Line, first: str, cols: Columns) -> bool:
+    """Whether a line whose first cell is not a range is still a row of the table.
+
+    Body text, a footnote, and a heading are not rows, and the table ends at
+    them. A row is told apart by what text does not have: a Yes or No word at
+    the Static column (every row has one, usually on its first line), or a
+    first cell that is one token shaped like a range and aligned with the
+    column (for a row whose Static cell sits on a later line).
+    """
+    if any(w["text"] in ("Yes", "No") and abs(w["x0"] - cols.edges[2]) <= STATIC_ALIGNMENT
+           for w in line.words):
+        return True
+    return (abs(line.x0 - cols.edges[0]) <= FIRST_CELL_ALIGNMENT and RANGE_SHAPE_RE.fullmatch(first) is not None)
+
+
+def _rows(lines: list[Line], start: int, cols: Columns, table: str = "?",
+          problems: list[str] | None = None) -> list[Row]:
+    """Rows of the table whose header row is lines[start - 1], across pages.
+
+    The table ends at the first line that is not part of it: one that starts
+    left of the first column, one whose first cell is not a range and that has
+    no sign of being a row (body text, a footnote, a heading; see
+    _is_unreadable_row), or a page that does not open with the header row again.
+
+    A line whose first cell is not a range but that is a row anyway cannot be
+    read ('N...4', a variable-length row; 'B3...0' in a Byte(s) table). It is not returned;
+    problems, when given, gets one entry naming the table, page, and cell,
+    and the row's own continuation lines are set aside so they do not join the
+    row above.
+    """
     rows: list[Row] = []
+    current: Row | None = None
     page = lines[start - 1].page
     for line in lines[start:]:
         if line.page != page:
@@ -522,27 +608,35 @@ def _rows(lines: list[Line], start: int, cols: Columns) -> list[Row]:
             break  # section heading, table title, or note at the left margin
         first, name, static, desc = cols.split(line)
         if first:
-            if parse_range(first) is None:
-                break
-            rows.append(Row(first, line.page))
-        elif not rows:
+            if parse_cell(first, cols.unit) is None:
+                if not _is_unreadable_row(line, first, cols):
+                    break  # body text or a footnote under the table
+                if problems is not None:
+                    problems.append(
+                        f"Table {table}: first-column cell {first!r} on page {line.page} is not a "
+                        f"{cols.unit} range, so its row was not extracted"
+                        + (" (a variable-length row has no fixed range)" if re.search(r"[A-Za-z]\.{2,3}\d", first) else ""))
+                current = Row(first, line.page)  # unreadable: collects its lines, is not returned
+            else:
+                current = Row(first, line.page)
+                rows.append(current)
+        elif current is None:
             break
-        row = rows[-1]
         if name:
-            row.name.append(name)
+            current.name.append(name)
         if static:
-            row.static.append(static)
+            current.static.append(static)
         if desc:
-            row.description.append(CellLine(line.page, line.top, desc))
+            current.description.append(CellLine(line.page, line.top, desc))
     return rows
 
 
 def _field(row: Row, unit: str, table: str, problems: list[str],
            joins: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """A field from one table row. Its "page" (where the row starts) is for the
-    reference only; to_data() removes it, since the data schema has no such key."""
+    """A field from one table row. Its "page" is where the row starts; to_data()
+    keeps it as "source_page" only when it is not the table's first page."""
     where = f"Table {table}"
-    hi, lo = parse_range(row.range_text)
+    hi, lo = parse_cell(row.range_text, unit)
     if hi < lo:
         problems.append(f"{where}: range {row.range_text} runs low to high")
         return None
@@ -567,13 +661,35 @@ def _field(row: Row, unit: str, table: str, problems: list[str],
     return fld
 
 
+def _header_problem(table: str, lines: list[Line], title: int, header: int) -> str:
+    """The problem for a wanted table whose title (lines[title]) is not followed
+    by a header row header_columns reads; header is where the row should be."""
+    row = lines[header] if header < len(lines) and looks_like_header(lines[header]) else None
+    follow = row or (lines[title + 1] if title + 1 < len(lines) else None)
+    if follow is None:
+        return f"Table {table}: no header row follows the title"
+    text = f"Table {table}: header row not recognised on page {follow.page}: {follow.text!r}"
+    if row is not None:
+        text += " (a field table needs a Static column before Description)"
+    return text
+
+
 def parse_tables(lines: list[Line], wanted: set[str] | None = None,
-                 joins: list[dict[str, Any]] | None = None) -> tuple[list[dict[str, Any]], list[str]]:
+                 joins: list[dict[str, Any]] | None = None,
+                 titled: set[str] | None = None) -> tuple[list[dict[str, Any]], list[str]]:
     """Data objects for every titled field table in lines (or only the wanted table numbers).
 
     Returns the objects in document order and a list of parse problems. Every
     hyphen dropped while joining wrapped lines is appended to joins, when
-    given, as {"table", "bits", "page", "split", "word"}.
+    given, as {"table", "bits", "page", "split", "word"}. Every wanted table
+    whose title is found is added to titled, when given, whether or not its
+    rows could be read, so a caller can tell a table the document lacks from
+    one it has but this parser cannot read.
+
+    A wanted table whose title is found but is not followed by a header row of
+    the layout header_columns reads (a Static column is required) is a
+    problem. With no wanted set, such a title is skipped, since it may be any
+    table of the document.
     """
     objects: list[dict[str, Any]] = []
     problems: list[str] = []
@@ -582,21 +698,25 @@ def parse_tables(lines: list[Line], wanted: set[str] | None = None,
         m = TITLE_RE.fullmatch(line.text)
         if not m or (wanted is not None and m.group(1) not in wanted):
             continue
+        table = m.group(1)
+        if titled is not None and wanted is not None:
+            titled.add(table)
         # The header row follows the title, possibly after a wrapped title line.
         title = [m.group(2)]
         j = i + 1
-        while j < len(lines) and j <= i + 2 and header_columns(lines[j]) is None \
+        while j < len(lines) and j <= i + 2 and not looks_like_header(lines[j]) \
                 and lines[j].page == line.page and not TITLE_RE.fullmatch(lines[j].text):
             title.append(lines[j].text)
             j += 1
         cols = header_columns(lines[j]) if j < len(lines) else None
         if cols is None:
-            continue  # a list-of-tables entry or a table of another layout
-        table = m.group(1)
+            if wanted is not None:
+                problems.append(_header_problem(table, lines, i, j))
+            continue
         title_joins: list[dict[str, str]] = []
         name, aliases = split_title(join_lines(title, title_joins))
         joins.extend({"table": table, "bits": "title", "page": line.page, **t} for t in title_joins)
-        rows = _rows(lines, j + 1, cols)
+        rows = _rows(lines, j + 1, cols, table, problems)
         fields = [f for f in (_field(r, cols.unit, table, problems, joins) for r in rows) if f]
         if not fields:
             problems.append(f"Table {table}: no rows found")
@@ -612,8 +732,24 @@ def parse_tables(lines: list[Line], wanted: set[str] | None = None,
 
 def to_data(ref: dict[str, Any]) -> dict[str, Any]:
     """The specification data JSON from an extraction: the document and the data
-    objects, without the reference-only "page" of each field."""
-    registers = [{**obj, "fields": [{k: v for k, v in f.items() if k != "page"} for f in obj["fields"]]}
+    objects.
+
+    The extraction records the page every row starts on, as "page". The data
+    keeps it as the field's "source_page", right after "static", only when the
+    row starts on a later page than the object's title (source_page), so the
+    key means "this row is on a later page than the table title".
+    """
+    def data_field(f: dict[str, Any], title_page: int) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for k, v in f.items():
+            if k == "page":
+                continue
+            out[k] = v
+            if k == "static" and f.get("page") not in (None, title_page):
+                out["source_page"] = f["page"]
+        return out
+
+    registers = [{**obj, "fields": [data_field(f, obj["source_page"]) for f in obj["fields"]]}
                  for obj in ref["registers"]]
     return {"document": ref["document"], "registers": registers}
 
@@ -647,11 +783,15 @@ def extract(pdf_path: Path, tables: list[str], prefix: str,
             pages: tuple[int, int] | None = None, full_scan: bool = False) -> dict[str, Any]:
     """Extract the named tables from a USB-IF specification PDF.
 
-    Returns {"document", "registers", "problems", "missing", "hyphen_joins"}:
-    registers holds the data objects in document order, each field with the
-    page its row starts on (to_data() removes it); problems lists rows or
-    cells that did not parse cleanly; missing lists table numbers that were
-    not found; hyphen_joins lists every line-wrap hyphen the parser dropped,
+    Returns {"document", "registers", "problems", "missing", "unreadable",
+    "hyphen_joins"}: registers holds the data objects in document order, each
+    field with the page its row starts on (to_data() keeps it as source_page
+    when it is not the table's first page); problems lists rows, cells, and
+    headers that did not parse cleanly (a table with an entry here, or a row
+    skipped, must not be taken as extracted); missing lists wanted table
+    numbers whose title is not in the document; unreadable lists wanted tables
+    whose title is there but that produced no object, each with a problem
+    saying why; hyphen_joins lists every line-wrap hyphen the parser dropped,
     for a person to confirm (see join_lines).
 
     Only the pages that title a wanted table, and the pages each such table
@@ -687,7 +827,8 @@ def extract(pdf_path: Path, tables: list[str], prefix: str,
             selected = sorted(chosen)
         lines = [line for pno in selected for line in lines_of(pno)]
     joins: list[dict[str, Any]] = []
-    objects, problems = parse_tables(lines, set(tables), joins)
+    titled: set[str] = set()
+    objects, problems = parse_tables(lines, set(tables), joins, titled)
     seen: dict[str, int] = {}
     for obj in objects:
         seen[obj["table"]] = seen.get(obj["table"], 0) + 1
@@ -698,6 +839,7 @@ def extract(pdf_path: Path, tables: list[str], prefix: str,
         "document": doc,
         "registers": objects,
         "problems": problems,
-        "missing": [t for t in tables if t not in seen],
+        "missing": [t for t in tables if t not in titled],
+        "unreadable": [t for t in tables if t in titled and t not in seen],
         "hyphen_joins": joins,
     }

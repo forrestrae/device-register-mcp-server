@@ -128,6 +128,11 @@
           "type": "boolean",
           "description": "The table's Static column: true when the field does not change while the object is in use."
         },
+        "source_page": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "1-based PDF page where this field's row starts, present only when it is a later page than the object's source_page (the table continues across pages)."
+        },
         "description": {
           "type": "string",
           "minLength": 1,

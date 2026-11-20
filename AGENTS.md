@@ -59,6 +59,7 @@ device-register-mcp-server/
   tools/
     extract_registers.py   # PDF text layer -> registers JSON (reference extraction; usbif manifests use usbif_tables.py)
     usbif_tables.py        # USB-IF specification tables -> data objects (column-aware parser)
+    table_numbers.py       # shared table-number pattern and sort key
     spec_refs.py           # spec_refs.json -> specification links in device tool output
     validate_registers.py  # structural checks; with --pdf or --fetch, field-by-field comparison
     diff_registers.py      # summarize changes between two registers or data JSON files
@@ -171,15 +172,23 @@ and consumers need no new tools. Differences from a device, in tool output:
 - Lookup by name, by alias, or by table number. `get_register("SCEDB")`,
   `get_register("Source Capabilities Extended Data Block")`, and
   `search_register("6.59")` or `search_register("Table 6.59")` all find Table 6.59. A
-  table-number query matches the table only, so `6.3` does not find a description that
-  mentions Table 6.34.
+  query that is the table number of a served object matches that table only, so `6.3`
+  does not find a description that mentions Table 6.34. A table-like query that names no
+  served table, such as the version `v1.3`, matches names, aliases, and field names, not
+  descriptions. `search_register` also matches field and sub-field names, for example
+  `search_register("PDP")`.
 - No Address line. The heading carries the table, for example
   `PPS_STATUS_DATA_BLOCK (Table 6.67)`, followed by the width in bits and bytes, the
   aliases, and the source.
 - Each field shows `[static: yes]` or `[static: no]` (the specification's Static
   column) where a register shows access type and reset. A byte-addressed table shows
   both ranges, for example `bytes 1..0, bits 15:0`. Bit positions are always bits, so
-  they line up with a device register's bit positions.
+  they line up with a device register's bit positions. A field whose row starts on a
+  later page than its table's title shows `(page N)` after the tag, and the Source line
+  keeps the table's first page. A field with sub-fields that does not start at bit 0
+  prints one line saying that bit numbers inside the sub-field text count from the
+  field's own bit 0, for example for SCEDB Source Inputs: "Bit numbers inside the
+  sub-field text count from this field's own bit 0 (field bit 0 = object bit 168)."
 - Values keep the specification's notation: binary `000b`, masks such as `xx1b`, hex
   `FFFFh`, decimal, and ranges `A..B`. Values the specification splits by context, such
   as the ID Header Product Type for SOP versus SOP', print under `Values (context)`.
@@ -192,7 +201,9 @@ and consumers need no new tools. Differences from a device, in tool output:
 
 Cite a specification fact with the table and page from the tool output, beside the
 device's own citation, for example "USB PD R3.3 V1.0, Table 6.67 PPS Status Data Block
-(PPSSDB), page 197".
+(PPSSDB), page 197". A field on a later page cites its own page, for example "Table
+6.70 Sink Capabilities Extended Data Block (SKEDB), Sink Modes, page 200", where the
+Source line gives page 199 for the table.
 
 ### Specification data format
 
@@ -205,7 +216,7 @@ server, validator, and tests read it unchanged):
   "name": "PPS Status Data Block",
   "table": "6.67",              // table number in the specification
   "width": 32,                  // bits
-  "source_page": 197,
+  "source_page": 197,           // page of the table title; a field may carry its own (see below)
   "aliases": ["PPSSDB"],        // abbreviation from the table title
   "fields": [
     {
@@ -224,7 +235,9 @@ server, validator, and tests read it unchanged):
 An object has no `offset` or `reset`, and a field has `static` in place of `access_type`
 and `reset`. `values_by_context` holds enumerations the specification splits by
 context. Sub-field bit ranges are absolute within the object, and each must lie inside
-its parent field.
+its parent field. A field carries `source_page` only when its row starts on a later page
+than the object's `source_page`, for example `"source_page": 200` on the SKEDB Sink Modes
+field of an object whose `source_page` is 199.
 
 ### Specification manifest
 
@@ -239,7 +252,7 @@ never inherits the TPS25751 defaults:
 | `registers_file`, `schema_file` | The data JSON and its schema, relative to the manifest |
 | `document_format` | `"usbif"` selects the USB-IF table parser; absent means TI's template |
 | `document_prefix` | Names the document in its id: `USB_PD` and "Release 3.3, Version 1.0" give `USB_PD_R3.3_V1.0` |
-| `tables` | The in-scope table numbers; extraction reads only these, each must appear once |
+| `tables` | The in-scope table numbers; extraction reads only these, each must appear once. The parser recognises a table's header row by role: the first word is `Bit(s)` or `Byte(s)`, a `Static` column sits before `Description`, and a name column (`Field Name`, `Field`, or `Parameter`) sits between. A table without a Static column, or with a row whose first cell is not a fixed range (a variable-length `N...4` row), is reported as a problem and `extract_registers.py` exits 1. A Bit(s) cell written `B19...10` is read as bits 19-10. Tables whose header words are centred over left-aligned rows (the PDO tables 6.13 to 6.17, and 6.32) are reported as problems and not extracted |
 | `description`, `document_url`, `feedback` | Optional, as for a device |
 
 `class_prefix`, `i2c_addresses`, and `i2c_protocol` do not apply. The `/add-register-specification`
@@ -331,6 +344,11 @@ The MCP server (`server.py`) dynamically loads register data at startup:
 4. Formats bit fields with ranges and access types
 5. Builds searchable register dictionary
 6. Serves data through MCP protocol
+
+The manifest's kind decides whether entries are registers or data objects. An entry
+without its identity key (`offset` for a device, `table` for a specification) is logged
+and not served, and the server exits at startup when no entry can be served, naming a
+missing `"kind": "specification"` when that is the cause.
 
 ### Key Functions
 
@@ -444,15 +462,15 @@ list. Each ref names a span of a register and the object it holds:
 | Key | Meaning |
 |---|---|
 | `register`, `register_name`, `bits` | The TPS25751 register and the bit span (high-low) |
-| `table`, `object_bits` | The table number, or a list of candidate tables when another field selects one, and the span within the object |
+| `table`, `object_bits` | The table number, or a list of candidate tables when another field selects one, and the span within the object. A one-table list means "possibly this table", and the `note` says what else the span can hold (48h VDO 5 is the Pad Object or Table 6.42) |
 | `partial_fits` | Register fields that do not map onto whole specification fields |
 | `reserved_over_data` | RESERVED register bits that cover specification bits that are not Reserved |
 | `note` | Why the fit is what it is |
 
 For example, 77h bit 0 is SCEDB byte 10, and 78h bits 31:0 are Source_Info Data Object 1.
 
-`tests/test_spec_refs.py` reads the device and specification data through their
-manifests and needs no PDF. For every ref it checks that the register name matches,
+`tests/test_spec_refs.py` runs for every `devices/*/spec_refs.json`, reads the device and
+specification data through their manifests, and needs no PDF. For every ref it checks that the register name matches,
 that the table exists in the named specification, and that the two spans have the same
 width. It then shifts each register field onto the object's bit positions. A named
 field fits one-to-one when it equals one specification field, one sub-field, or the
@@ -461,8 +479,9 @@ bits. The partial fits, and the RESERVED fields over specification data, must eq
 what the ref lists in `partial_fits` and `reserved_over_data`. The refs on a register
 must tile it without overlap (48h bits 7:0 stay unmapped because they hold TI's own
 fields), the set of mapped registers is pinned, and every ref has exactly the keys in
-the table above. The test is therefore the mechanical check of the offsets of the
-host-written registers.
+the table above. The pins (`MAPPED_REGISTERS` and `UNMAPPED_BITS`) exist per device in
+the test, and a device without pins gets the structural checks only. The test is
+therefore the mechanical check of the offsets of the host-written registers.
 
 The device server shows the references in its tool output, through
 `tools/spec_refs.py`. `get_register`, `search_register`, and the `register/{reg_name}`
@@ -489,9 +508,11 @@ specification bits that are not Reserved, marked `not carried`:
 ```
 
 Use `usb-pd-docs` for the values and descriptions of those specification fields. A
-device without `spec_refs.json` is served as before, and a file that names a
-specification or table that is not served is logged as a warning and ignored, so the
-device server still starts; `tests/test_spec_refs.py` fails on it instead.
+device without `spec_refs.json` is served as before, and a file with a malformed ref (a
+missing or mistyped key, a bad bit range or offset, unequal spans, `object_bits` outside
+a candidate table, or a table that is not served) is logged as a warning and ignored at
+load, so the device server still starts; `tests/test_spec_refs.py` fails on it instead.
+Offsets compare as numbers, so `7Ah` and `0x7A` are the same register.
 
 ## Maintenance
 
@@ -559,7 +580,13 @@ Reset / [Notes] / Description table, and the register summary table.
 For a specification manifest with `"document_format": "usbif"`, `--pdf` extracts the
 manifest's `tables` through `tools/usbif_tables.py` instead and compares every object's
 name, aliases, width, and page, and every field's bit and byte ranges, name, `static`,
-value keys, value contexts, and sub-fields. The USB_PD data is checked this way:
+value keys, value contexts, and sub-fields. It also compares each field's page. The
+extraction is deterministic, so any text difference that remains after normalization
+(descriptions, value text, sub-field text) is an error, and a test asserts that the
+committed USB_PD JSON equals a fresh extraction when the PDF is present. A table the
+extractor could not read whole (a header row it does not recognise, a first-column cell
+it cannot read) is an error and is never marked "same in source document". The USB_PD
+data is checked this way:
 
 ```bash
 uv run --group tools tools/validate_registers.py specifications/USB_PD/specification.json \
@@ -569,11 +596,16 @@ uv run --group tools tools/validate_registers.py specifications/USB_PD/specifica
 Without `--pdf` the structural checks skip the offset, reset, and access checks for
 objects that have none, and add checks that `byte_field` agrees with `bit_field`, every
 sub-field lies inside its field, value ranges run low to high and fit the field, and
-aliases are unique. Extracting the same PDF again reproduces the committed JSON
+aliases are unique. Table numbers are unique, and names are unique under the server's
+lookup key (spaces and underscores are the same), for devices and specifications. A
+malformed manifest `feedback` block is reported as an error. Extracting the same PDF again reproduces the committed JSON
 exactly. To update a specification, place the new PDF in `docs/` by hand (there is no
 `document_url`), extract a candidate, and review it with `tools/diff_registers.py`,
 which matches data objects by table number and also reports changes to aliases, the
-Static column, byte ranges, values by context, and sub-fields:
+Static column, byte ranges, a field's `source_page`, values by context, sub-fields, and
+sub-field descriptions. It matches the value keys of data objects exactly as written, so
+`00b` to `0h` shows as one key removed and one added, and it counts any text difference
+in a data object as reworded:
 
 ```bash
 uv run --group tools tools/diff_registers.py specifications/USB_PD/usb_pd_objects_extracted.json \
@@ -625,7 +657,9 @@ uv run --group tools tools/document_issues.py reported devices/bq25798/device.js
 ```
 
 `discover` drafts entries for structural problems found in the PDF itself (`--write`
-appends them; edit the summary and description before filing).
+appends them; edit the summary and description before filing). On a specification it
+prints the extractor's problems and exits 1, drafting no issue, when the extractor could
+not read every table.
 
 Review each issue against the document before filing it. `review` renders every cited
 page with the issue's `evidence` strings boxed in red and writes a local HTML page that
@@ -662,7 +696,8 @@ severity, summary, description, and evidence. `review` shows the address and sub
 at the top of its page. Only the rules a block names are applied, to the issue file
 whenever it is loaded. A manifest with no block and no TI default has no channel, and
 `feedback` exits 1 saying so. A block with an unknown channel or rule, or without
-`url` (form) or `to` (email), is refused with exit 2. Evidence strings are not
+`url` (form) or `to` (email), or with a rule value of the wrong type (`ascii_only` and
+`reject_markup` must be booleans, `page_max` a positive integer), is refused with exit 2. Evidence strings are not
 subject to the rules, because they are copied exactly from the document. After sending an email, pass every id to one `reported`
 command.
 
@@ -807,8 +842,9 @@ and `"usb-pd-docs"` in `enabledMcpjsonServers`.
 
 When a work order or a commit relies on a specification fact, cite it beside the TRM
 citation for the register, pasted from the tool's source line: "USB PD R3.3 V1.0, Table
-6.67 PPS Status Data Block (PPSSDB), page 197". Where it places a specification field
-inside a register, also cite the `spec_refs.json` entry, for example "77h bit 0 = SCEDB
+6.67 PPS Status Data Block (PPSSDB), page 197". A field on a later page cites its own
+page, for example "Table 6.70 SKEDB, Sink Modes, page 200". Where it places a
+specification field inside a register, also cite the `spec_refs.json` entry, for example "77h bit 0 = SCEDB
 byte 10".
 
 ### More than one server

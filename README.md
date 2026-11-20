@@ -34,8 +34,10 @@ beside the devices, with the same four tools.
 | `usb-pd-docs` | USB PD R3.3 V1.0 (USB-IF, 2026-10-16) | 16 | `mcp__usb-pd-docs__*` | The data objects TPS25751 registers 48h, 77h, 78h, 7Ah, 7Bh, 7Dh, and 7Eh carry |
 
 Look an object up by name, alias, or table number: `get_register("SCEDB")`,
-`search_register("6.59")`. Fields show whether they are static, their byte and bit
-ranges, values by context, and sub-fields; there is no address, reset, or
+`search_register("6.59")`. A query that is the table number of a served object matches
+that table only; any other query also matches field and sub-field names. Fields show
+whether they are static, their byte and bit ranges, values by context, sub-fields, and
+their own page when their row starts after the table's title page; there is no address, reset, or
 `config/i2c` resource. The source documents are not redistributable and are ignored by
 git; only the extracted data is committed.
 
@@ -56,8 +58,9 @@ device-register-mcp-server/
                + known_document_issues.json
     <spec>/docs/           # source PDFs; gitignored, license forbids redistribution
   tools/
-    extract_registers.py   # PDF text layer -> registers JSON (reference extraction)
-    usbif_tables.py        # USB-IF specification tables -> data objects
+    extract_registers.py   # PDF text layer -> registers JSON (reference extraction; usbif manifests use usbif_tables.py)
+    usbif_tables.py        # USB-IF specification tables -> data objects (column-aware parser)
+    table_numbers.py       # shared table-number pattern and sort key
     spec_refs.py           # spec_refs.json -> specification links in device tool output
     validate_registers.py  # structural checks; with --pdf or --fetch, field-by-field comparison
     diff_registers.py      # summarize changes between two registers or data JSON files

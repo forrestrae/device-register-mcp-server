@@ -218,6 +218,7 @@
           "bit_field": "26-26",
           "name": "Alternate Modes Supported",
           "static": true,
+          "source_page": 160,
           "description": "Shall indicate whether or not the Product (either a Cable Plug or a Device that can operate in the UFP role) is capable of supporting Alternate Modes. A product that supports Alternate Modes Shall respond to the Discover SVIDs Command with a list of SVIDs for all of the Alternate Modes it is capable of supporting whether or not those Modes can currently be entered. Note: The Alternate Modes Supported bit does not describe a DFP's Alternate Mode Controller functionality.",
           "values": {
             "0b": "Product is not capable of supporting Alternate Modes.",
@@ -228,6 +229,7 @@
           "bit_field": "25-23",
           "name": "Product Type (DFP)",
           "static": true,
+          "source_page": 160,
           "description": "SOP': Reserved, Shall Not be used. See Section 6.4.12.3.1 .",
           "values_by_context": {
             "SOP (DFP)": {
@@ -244,6 +246,7 @@
           "bit_field": "22-21",
           "name": "Connector Type",
           "static": true,
+          "source_page": 160,
           "values": {
             "00b": "Deprecated, Unknown connector type",
             "01b": "Invalid, Shall Not be used.",
@@ -255,12 +258,14 @@
           "bit_field": "20-16",
           "name": "Reserved",
           "static": true,
+          "source_page": 160,
           "description": "Reserved, receiver Shall ignore this field."
         },
         {
           "bit_field": "15-0",
           "name": "USB Vendor ID",
           "static": true,
+          "source_page": 160,
           "description": "Vendor ID assigned to the product vendor by USB-IF. For USB Devices or Hubs which support USB Communications the USB Vendor ID field Shall be identical to the Vendor ID field defined in the product's USB Device Descriptor (see [USB2] and [USB3]). See Section 6.1.5."
         }
       ]
@@ -382,6 +387,7 @@
           "bit_field": "10-8",
           "name": "VCONN Power",
           "static": true,
+          "source_page": 164,
           "description": "When the VCONN Required field is set to \"Yes\" the VCONN Power Field indicates the VCONN power needed by the AMA for full functionality: When the VCONN Required field is set to \"No\" the VCONN Power field is Reserved and Shall be set to zero.",
           "values": {
             "000b": "1W",
@@ -398,6 +404,7 @@
           "bit_field": "7-7",
           "name": "VCONN Required",
           "static": true,
+          "source_page": 164,
           "description": "Indicates whether the AMA requires VCONN in order to Function. When the Alternate Mode fields indicate no modes are supported, the VCONN Required field is Reserved and Shall be set to zero.",
           "values": {
             "0b": "No",
@@ -408,6 +415,7 @@
           "bit_field": "6-6",
           "name": "VBUS Required",
           "static": true,
+          "source_page": 164,
           "description": "Indicates whether the AMA requires VBUS in order to function. When the Alternate Mode fields indicate no modes are supported, the VBUS Required field is Reserved and Shall be set to zero.",
           "values": {
             "0b": "Yes",
@@ -418,6 +426,7 @@
           "bit_field": "5-5",
           "name": "No Signal Reconfig. Alternate Mode Support",
           "static": true,
+          "source_page": 164,
           "description": "Indicates support for Alternate Modes that do not reconfigure the signals on the [USB-C] connector.",
           "values": {
             "0b": "No",
@@ -428,6 +437,7 @@
           "bit_field": "4-4",
           "name": "Non-[TBT3] Signal Reconfig. Alternate Mode Support",
           "static": true,
+          "source_page": 164,
           "description": "Indicates support for Alternate Modes that reconfigure the signals on the [USB-C] connector - except for [TBT3]",
           "values": {
             "0b": "No",
@@ -438,6 +448,7 @@
           "bit_field": "3-3",
           "name": "[TBT3] Alternate Mode Support",
           "static": true,
+          "source_page": 164,
           "description": "Indicates support for [TBT3] Alternate Mode",
           "values": {
             "0b": "No",
@@ -448,6 +459,7 @@
           "bit_field": "2-0",
           "name": "USB Highest Speed",
           "static": true,
+          "source_page": 165,
           "description": "Port's highest speed capability. Note: The DFP Shall consider all values, including Invalid, indicated in this field that are higher than the highest value that the DFP recognizes as being Valid and functionally compatible with the highest speed that the DFP supports.",
           "values": {
             "000b": "[USB2] only, no SuperSpeed support",
@@ -661,6 +673,7 @@
           "bit_field": "10-10",
           "name": "No Signal Reconfig. Alternate Mode Support",
           "static": true,
+          "source_page": 167,
           "description": "Indicates support for Alternate Modes that do not reconfigure the signals on the [USB-C] connector, as an Alternate Mode Controller.",
           "values": {
             "0b": "No",
@@ -671,6 +684,7 @@
           "bit_field": "9-9",
           "name": "Non-[TBT3] Signal Reconfig. Alternate Mode Support",
           "static": true,
+          "source_page": 167,
           "description": "Indicates the DFP's support for Alternate Modes that reconfigure the signals on the [USB-C] connector - except for [TBT3], as an Alternate Mode Controller.",
           "values": {
             "0b": "No",
@@ -681,6 +695,7 @@
           "bit_field": "8-8",
           "name": "[TBT3] Alternate Mode Support",
           "static": true,
+          "source_page": 167,
           "description": "Indicates the DFP's support for [TBT3] Alternate Mode as an Alternate Mode Controller.",
           "values": {
             "0b": "No",
@@ -691,6 +706,7 @@
           "bit_field": "7-5",
           "name": "USB Highest Speed",
           "static": true,
+          "source_page": 167,
           "description": "Port's highest speed capability. If no USB capability is supported by the DFP, (e.g. DFP [USB4], [USB3], and [USB2] Capabilities are all 0) this field Shall be set to 000b and Shall be Ignored by the receiver. Note: The receiver Shall consider all values, including Invalid, indicated in this field that are higher than the highest value that the receiver recognizes as being Valid and functionally compatible with the highest speed that the receiver supports.",
           "values": {
             "000b": "[USB2] only, no SuperSpeed support",
@@ -705,6 +721,7 @@
           "bit_field": "4-0",
           "name": "Port Number",
           "static": true,
+          "source_page": 167,
           "description": "Unique number that unambiguously identifies each [USB-C] DFP, including DRPs, on the Device. This number is independent of the USB Port number. This field is Optional and Should be set to 0 when not used."
         }
       ]
@@ -921,6 +938,7 @@
           "byte_field": "10-10",
           "name": "Voltage Regulation",
           "static": true,
+          "source_page": 186,
           "subfields": [
             {
               "bit_field": "81-80",
@@ -948,6 +966,7 @@
           "byte_field": "11-11",
           "name": "Holdup Time",
           "static": true,
+          "source_page": 186,
           "description": "Note: A value of at least 3ms Should be used (see Section 4.1.8.3).",
           "values": {
             "0": "feature not supported",
@@ -959,6 +978,7 @@
           "byte_field": "12-12",
           "name": "Compliance",
           "static": true,
+          "source_page": 186,
           "subfields": [
             {
               "bit_field": "98-96",
@@ -979,6 +999,7 @@
           "byte_field": "13-13",
           "name": "Touch Current",
           "static": true,
+          "source_page": 186,
           "subfields": [
             {
               "bit_field": "106-104",
@@ -999,6 +1020,7 @@
           "byte_field": "15-14",
           "name": "Peak Current 1",
           "static": true,
+          "source_page": 186,
           "subfields": [
             {
               "bit_field": "116-112",
@@ -1037,6 +1059,7 @@
           "byte_field": "17-16",
           "name": "Peak Current 2",
           "static": true,
+          "source_page": 186,
           "description": "See Peak Current 1"
         },
         {
@@ -1044,6 +1067,7 @@
           "byte_field": "19-18",
           "name": "Peak Current 3",
           "static": true,
+          "source_page": 186,
           "description": "See Peak Current 1"
         },
         {
@@ -1051,6 +1075,7 @@
           "byte_field": "20-20",
           "name": "Touch Temp",
           "static": true,
+          "source_page": 187,
           "description": "Indicates the IEC standard used to determine the surface temperature of the Source's enclosure. Safety limits for the Source's touch temperature are set in applicable product safety standards (e.g., [IEC 60950-1] or [IEC 62368-1]). The Source May report when its touch temperature performance conforms to the TS1 or TS2 limits described in [IEC 62368-1]. All other values Invalid, receiver Shall assume default.",
           "values": {
             "0": "[IEC 60950-1] (default)",
@@ -1063,6 +1088,7 @@
           "byte_field": "21-21",
           "name": "Source Inputs",
           "static": false,
+          "source_page": 187,
           "subfields": [
             {
               "bit_field": "168-168",
@@ -1097,6 +1123,7 @@
           "byte_field": "22-22",
           "name": "Number of Batteries/Battery Slots",
           "static": true,
+          "source_page": 187,
           "description": "This Field Shall match that reported in the Battery Info field of the Sink_Capabilities_Extended Message. The number assigned to a given Battery Slot Shall Not change between Attach and Detach.",
           "subfields": [
             {
@@ -1120,6 +1147,7 @@
           "byte_field": "23-23",
           "name": "SPR Source PDP Rating",
           "static": true,
+          "source_page": 187,
           "values": {
             "0..100": "PDP Rating of the Port operating in SPR Mode, in watts",
             "101..255": "Invalid, receiver Shall ignore this field."
@@ -1130,6 +1158,7 @@
           "byte_field": "24-24",
           "name": "EPR Source PDP Rating",
           "static": true,
+          "source_page": 187,
           "description": "An SPR Source Shall set this field to 0.",
           "values": {
             "0..240": "PDP Rating of the Port operating in EPR Mode, in watts",
@@ -1407,6 +1436,7 @@
           "byte_field": "15-15",
           "name": "Touch Temp",
           "static": true,
+          "source_page": 200,
           "description": "Reports the IEC standard used to determine the surface temperature of the Sink's enclosure. Safety limits for the Sink's touch temperature are set in applicable product safety standards (e.g., [IEC 60950-1] or [IEC 62368-1]). The Sink May report when its touch temperature performance conforms to the TS1 or TS2 limits described in [IEC 62368-1].",
           "values": {
             "0": "No applicable standard",
@@ -1421,6 +1451,7 @@
           "byte_field": "16-16",
           "name": "Battery Info",
           "static": true,
+          "source_page": 200,
           "description": "This Field Shall match that reported in the Number of Batteries/Battery Slots field of the Source_Capabilities_Extended Message.",
           "subfields": [
             {
@@ -1444,6 +1475,7 @@
           "byte_field": "17-17",
           "name": "Sink Modes",
           "static": true,
+          "source_page": 200,
           "values": {
             "x1xxxxxxb": "VCONN powered accessory",
             "xx1xxxxxb": "AVS supported",
@@ -1459,6 +1491,7 @@
           "byte_field": "18-18",
           "name": "SPR Sink Minimum PDP",
           "static": true,
+          "source_page": 200,
           "description": "See Minimum PDP for more details.",
           "values": {
             "0..100": "Minimum PDP of the Port operating in SPR Mode, in watts",
@@ -1470,6 +1503,7 @@
           "byte_field": "19-19",
           "name": "SPR Sink Operational PDP",
           "static": true,
+          "source_page": 200,
           "description": "See Operational PDP for more details.",
           "values": {
             "0..100": "Operational PDP of the Port operating in SPR Mode, in watts",
@@ -1481,6 +1515,7 @@
           "byte_field": "20-20",
           "name": "SPR Sink Maximum PDP",
           "static": true,
+          "source_page": 200,
           "description": "See Maximum PDP for more details.",
           "values": {
             "0..100": "Maximum PDP of the Port operating in SPR Mode, in watts",
@@ -1492,6 +1527,7 @@
           "byte_field": "21-21",
           "name": "EPR Sink Minimum PDP",
           "static": true,
+          "source_page": 200,
           "description": "See Minimum PDP for more details.",
           "values": {
             "0..240": "Minimum PDP of the Port operating in EPR Mode, in watts",
@@ -1503,6 +1539,7 @@
           "byte_field": "22-22",
           "name": "EPR Sink Operational PDP",
           "static": true,
+          "source_page": 201,
           "description": "See Operational PDP for more details.",
           "values": {
             "0..240": "Operational PDP of the Port operating in EPR Mode, in watts",
@@ -1514,6 +1551,7 @@
           "byte_field": "23-23",
           "name": "EPR Sink Maximum PDP",
           "static": true,
+          "source_page": 201,
           "description": "See Maximum PDP for more details.",
           "values": {
             "0..240": "Maximum PDP of the Port operating in EPR Mode, in watts",

@@ -263,6 +263,14 @@ def format_values(values: Dict[str, str] | None, label: str, indent: str) -> str
     return result
 
 
+def field_low_bit(span: str) -> int:
+    """The low bit of a '175-168' or '5' span, or 0 when it does not parse."""
+    try:
+        return int(span.split("-")[-1])
+    except ValueError:
+        return 0
+
+
 def format_subfield(subfield: Dict[str, Any]) -> str:
     """One sub-field line under its field, e.g. '    Bits 2:1 PTF: <desc>', then its values."""
     line = "\n    " + format_span(subfield.get("bit_field", "")).capitalize()
@@ -278,7 +286,8 @@ def format_bit_field_description(field: Dict[str, Any]) -> str:
 
     A register field carries an access type and a reset. A specification field
     carries 'static' instead, and may add a byte range, values that depend on
-    context, and sub-fields defined inside its description.
+    context, sub-fields defined inside its description, and the page its row
+    starts on when that is not the page of its table's title.
     """
     bit_field = field.get("bit_field", "")
     name = field.get("name", "")
@@ -298,12 +307,22 @@ def format_bit_field_description(field: Dict[str, Any]) -> str:
             if t]
     if tags:
         result += f" [{', '.join(tags)}]"
+    if field.get("source_page"):
+        # A specification row on a later page than its table's title cites its own page.
+        result += f" (page {field['source_page']})"
     if description:
         result += f": {description}"
     result += format_values(field.get("values"), "Values", "    ")
     for context, values in (field.get("values_by_context") or {}).items():
         result += format_values(values, f"Values ({context})", "    ")
-    for subfield in field.get("subfields") or []:
+    subfields = field.get("subfields") or []
+    low = field_low_bit(bit_field)
+    if subfields and low:
+        # The specification's sub-field text counts bits from the field's own bit 0,
+        # while the headings below use object bits; say so rather than rewrite the text.
+        result += (f"\n    Bit numbers inside the sub-field text count from this field's "
+                   f"own bit 0 (field bit 0 = object bit {low}).")
+    for subfield in subfields:
         result += format_subfield(subfield)
 
     return result
@@ -312,13 +331,19 @@ def format_bit_field_description(field: Dict[str, Any]) -> str:
 def convert_registers_to_legacy_format(register_data: Dict[str, Any]) -> Dict[str, Any]:
     """Convert JSON register format to the internal format expected by the server.
 
-    An entry without an offset is a specification data object: its address and
-    reset are None, and its table number and aliases identify it instead.
+    The manifest's kind decides what an entry is. A data object has no address or
+    reset, and its table number and aliases identify it instead. An entry that
+    lacks its kind's identity key is logged and not served.
     """
     legacy_registers = {}
+    identity = "table" if IS_SPECIFICATION else "offset"
     for register in register_data.get("registers", []):
+        if identity not in register:
+            logger.error(f"Not serving {register.get('name', '<unnamed>')!r}: "
+                         f"a {KIND} entry needs '{identity}'")
+            continue
         reg_name = register_key(register.get("name", ""))
-        is_object = "offset" not in register
+        is_object = IS_SPECIFICATION
         address = None if is_object else convert_hex_offset_to_address(register["offset"])
         raw_fields = register.get("fields", [])
         fields = [format_bit_field_description(f) for f in raw_fields]
@@ -337,6 +362,10 @@ def convert_registers_to_legacy_format(register_data: Dict[str, Any]) -> Dict[st
             "source_page": register.get("source_page"),
             "table": register.get("table"),
             "aliases": list(register.get("aliases", [])),
+            # Lower-cased field and sub-field names, so keyword search of a data object finds them.
+            "name_terms": [f.get("name", "").lower() for f in raw_fields]
+                          + [s["name"].lower() for f in raw_fields
+                             for s in f.get("subfields") or [] if s.get("name")],
         }
     return legacy_registers
 
@@ -432,6 +461,13 @@ def closest_fields(query: str, names: List[str], limit: int = 5, cutoff: float =
 # Load register data at startup
 _REGISTER_DATA = load_registers_from_json()
 REGISTERS = convert_registers_to_legacy_format(_REGISTER_DATA)
+if _REGISTER_DATA.get("registers") and not REGISTERS:
+    _entries = _REGISTER_DATA["registers"]
+    _hint = (' Add "kind": "specification" to the manifest.'
+             if not IS_SPECIFICATION and any("table" in e for e in _entries) else "")
+    raise SystemExit(f"Manifest kind '{KIND}' and the data in {REGISTERS_PATH} disagree: "
+                     f"none of its {len(_entries)} entries has the "
+                     f"'{'table' if IS_SPECIFICATION else 'offset'}' key a {KIND} entry needs.{_hint}")
 # Normalized alias -> REGISTERS key (specification data objects only; empty for devices).
 ALIASES: Dict[str, str] = build_alias_index(REGISTERS)
 # Literature number, revision and date the register data was transcribed from.
@@ -494,7 +530,7 @@ def table_query(query: str) -> str | None:
 # Upper-cased table number -> REGISTERS key (specification data objects only; empty for devices).
 TABLES: Dict[str, str] = {
     info["table"].upper(): key for key, info in REGISTERS.items()
-    if info["address"] is None and info.get("table")
+    if IS_SPECIFICATION and info.get("table")
 }
 
 
@@ -518,16 +554,20 @@ def available_objects() -> List[str]:
 def matches_object(query: str, key: str, reg_info: Dict[str, Any]) -> bool:
     """Whether a search query names a data object by name, alias, table number, or description.
 
-    A query that is a table number ('6.34' or 'Table 6.34') matches only the table,
-    so '6.3' does not find a description that mentions 'Table 6.34'.
+    A query that is a table number ('6.34' or 'Table 6.34') of a served object matches
+    only the table, so '6.3' does not find a description that mentions 'Table 6.34'.
+    A table-like query no object has, such as the version '1.3', matches names, aliases,
+    and field names but not descriptions, which cite other tables. Any other query also
+    matches the description.
     """
     table = table_query(query)
-    if table:
+    if table in TABLES:
         return bool(reg_info.get("table")) and table == reg_info["table"].upper()
     q = register_key(query)
     return (q in key
             or any(q in register_key(alias) for alias in reg_info["aliases"])
-            or query.lower() in reg_info["description"].lower())
+            or any(query.strip().lower() in term for term in reg_info["name_terms"])
+            or (table is None and query.lower() in reg_info["description"].lower()))
 
 
 # Tool descriptions for a specification server. A device server keeps each
@@ -589,7 +629,7 @@ def registers_index_resource() -> str:
     lines = [f"{DEVICE_NAME} {index}" + (f" (source: {source})" if source else "") + "\n"]
     for reg_name, reg_info in REGISTERS.items():
         first_line = reg_info["description"].split("\n")[0].split(".")[0].strip()
-        if reg_info["address"] is None:
+        if IS_SPECIFICATION:
             summary = f": {first_line}" if first_line else ""
             lines.append(f"  {reg_name} (Table {reg_info['table']}, {reg_info['width']} bits){summary}")
             continue
@@ -609,7 +649,7 @@ def register_resource(reg_name: str) -> str:
         return f"Unknown register: {reg_name}. Available registers: {available}"
 
     reg_info = REGISTERS[key]
-    if reg_info["address"] is None:
+    if IS_SPECIFICATION:
         description = f"Description: {reg_info['description']}\n\n" if reg_info["description"] else "\n"
         fields_text = "\n".join(f"  • {f}" for f in reg_info["fields"])
         return (f"{DEVICE_NAME} {object_title(key, reg_info)}\n\n"
@@ -697,7 +737,7 @@ def search_register(query: str) -> str:
     results: List[str] = []
 
     for reg_name, reg_info in REGISTERS.items():
-        if reg_info["address"] is None:
+        if IS_SPECIFICATION:
             if matches_object(query, reg_name, reg_info):
                 fields_text = "\n".join(f"  • {f}" for f in reg_info["fields"])
                 description = f"{reg_info['description']}\n\n" if reg_info["description"] else "\n"
@@ -750,7 +790,7 @@ def explain_bitfield(register: str, field: str) -> str:
         return f"Unknown register: {register}. Available registers: {available}"
 
     reg_info = REGISTERS[key]
-    is_object = reg_info["address"] is None
+    is_object = IS_SPECIFICATION
     indexes = [i for i, f in enumerate(reg_info["fields"]) if field.lower() in f.lower()]
     note = ""
 
@@ -854,7 +894,7 @@ def get_register(name: str) -> str:
 
     reg_info = REGISTERS[key]
     fields_text = "\n".join(f"  • {f}" for f in reg_info["fields"])
-    if reg_info["address"] is None:
+    if IS_SPECIFICATION:
         description = f"Description: {reg_info['description']}\n\n" if reg_info["description"] else "\n"
         return (
             f"**{object_title(key, reg_info)}**\n\n"

@@ -82,3 +82,92 @@ def test_aliases_resolve(usb_pd):
     for alias, text in json.loads(out.strip().splitlines()[-1]).items():
         assert "not found" not in text.lower(), alias
         assert "Source:" in text, alias
+
+
+def _usb_pd(code):
+    env = dict(os.environ, DEVICE_CONFIG=str(USB_PD))
+    out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env,
+                         capture_output=True, text=True, check=True).stdout
+    return json.loads(out.strip().splitlines()[-1])
+
+
+def test_keyword_search_finds_objects_by_field_name():
+    q = ["PDP", "Vendor ID", "Product Type"]
+    found = _usb_pd("import json, server; print(json.dumps({q: server.search_register(q) for q in %r}))" % (q,))
+    assert "(Table 6.59)" in found["PDP"]
+    assert "(Table 6.34)" in found["Vendor ID"]
+    assert "(Table 6.34)" in found["Product Type"]
+
+
+def test_version_like_queries_find_versioned_objects():
+    q = ["v1.3", "1.0", "v1.2"]
+    found = _usb_pd("import json, server; print(json.dumps({q: server.search_register(q) for q in %r}))" % (q,))
+    assert "(Table 6.40)" in found["v1.3"] and "(Table 6.43)" in found["v1.3"]
+    assert "(Table 6.41)" in found["1.0"]
+    assert "(Table 6.44)" in found["v1.2"]
+
+
+def test_table_number_search_returns_only_that_table():
+    q = ["6.59", "Table 6.59", "6.3"]
+    found = _usb_pd("import json, server; print(json.dumps({q: server.search_register(q) for q in %r}))" % (q,))
+    for query in ("6.59", "Table 6.59"):
+        assert found[query].count("(Table ") == 1 and "(Table 6.59)" in found[query]
+    assert found["6.3"].startswith("No data objects found"), "6.3 must not match Table 6.34 by description"
+
+
+def test_source_inputs_notes_that_sub_field_text_counts_from_the_field():
+    text = _usb_pd("import json, server; print(json.dumps(server.explain_bitfield('SCEDB', 'Source Inputs')))")
+    assert "(field bit 0 = object bit 168)" in text
+    # The specification's own wording stays as written.
+    assert "Bit 169: Bit 1 Shall be Reserved, receiver Shall ignore this bit if Bit 0 is set to 0b" in text
+
+
+# ---- the page a field's row starts on ------------------------------------------------
+
+def test_a_field_on_a_later_page_prints_its_own_page():
+    """SKEDB's Sink Modes row is on page 200; its table starts on page 199."""
+    text = _usb_pd("import json, server; print(json.dumps(server.explain_bitfield('SKEDB', 'Sink Modes')))")
+    assert "Sink Modes (byte 17, bits 143:136) [static: yes] (page 200)" in text
+    # The object's own Source line keeps the table's first page.
+    assert "Source: USB_PD_R3.3_V1.0 (Rev. 3.3, 2026-10-16), Table 6.70, page 199" in text
+
+
+def test_a_field_on_the_title_page_prints_no_page():
+    text = _usb_pd("import json, server; print(json.dumps(server.explain_bitfield('SKEDB', 'VID')))")
+    assert "VID (bytes 1..0, bits 15:0) [static: yes]: Vendor ID" in text
+    assert "(page " not in text.split("Matching Fields:")[1]
+
+
+def test_every_output_that_prints_a_field_shows_its_page():
+    probe = ("import json, server; print(json.dumps({"
+             "'get': server.get_register('SKEDB'), 'search': server.search_register('6.70'), "
+             "'resource': server.register_resource('SKEDB')}))")
+    for where, text in _usb_pd(probe).items():
+        assert "Sink Modes (byte 17, bits 143:136) [static: yes] (page 200)" in text, where
+        assert "VID (bytes 1..0, bits 15:0) [static: yes]: Vendor ID" in text, where
+
+
+def test_field_source_pages_are_later_than_the_object_and_in_the_data(usb_pd):
+    _, data = usb_pd
+    pages = {r["table"]: sum("source_page" in f for f in r["fields"]) for r in data["registers"]}
+    assert {t: n for t, n in pages.items() if n} == {"6.34": 5, "6.40": 7, "6.43": 5, "6.59": 12, "6.70": 9}
+    for r in data["registers"]:
+        for f in r["fields"]:
+            assert f.get("source_page", r["source_page"] + 1) > r["source_page"], (r["table"], f["bit_field"])
+
+
+def test_device_fields_never_carry_a_page():
+    """Only specification fields have a source_page, so no device output prints one."""
+    for manifest in sorted((ROOT / "devices").glob("*/device.json")):
+        spec = json.loads(manifest.read_text())
+        data = json.loads((manifest.parent / spec["registers_file"]).read_text())
+        assert not any("source_page" in f for r in data["registers"] for f in r["fields"]), manifest
+
+
+def test_the_example_schema_is_the_usb_pd_schema():
+    """The fixture schema may differ from the production one only in its $id and title."""
+    production = json.loads((ROOT / "specifications" / "USB_PD" / "USB_PD-object-schema.json").read_text())
+    example = json.loads((ROOT / "tests" / "fixtures" / "spec_example" / "example-object-schema.json").read_text())
+    for schema in (production, example):
+        schema.pop("$id"), schema.pop("title")
+    assert production == example

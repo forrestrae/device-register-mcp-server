@@ -27,8 +27,9 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from document_issues import feedback_config, feedback_problems, feedback_rules, matches, problems  # noqa: E402
 from usbif_tables import (  # noqa: E402
-    CellLine, Line, _rows, abbreviates, header_columns, join_lines, paragraphs, parse_description,
-    parse_range, parse_tables, parse_value, split_title, title_page_info, to_data)
+    CellLine, Line, _rows, abbreviates, header_columns, join_lines, looks_like_header, paragraphs,
+    parse_cell, parse_description, parse_range, parse_tables, parse_value, split_title, title_page_info,
+    to_data)
 from validate_registers import Report, check_structure, compare_objects  # noqa: E402
 
 SPEC_FIXTURE = ROOT / "tests" / "fixtures" / "spec_example" / "specification.json"
@@ -306,6 +307,11 @@ def test_parse_tables_records_pages_and_joins():
     data = to_data({"document": {}, "registers": objects})
     assert all("page" not in f for f in data["registers"][0]["fields"])
     assert "page" in obj["fields"][0]  # to_data copies; the reference keeps its pages
+    # The data keeps a page only for a row on a later page than the title, right after "static".
+    first, second = data["registers"][0]["fields"]
+    assert "source_page" not in first
+    assert second["source_page"] == 2
+    assert list(second)[:4] == ["bit_field", "name", "static", "source_page"]
 
 
 def test_rows_continue_only_onto_the_next_page():
@@ -324,10 +330,186 @@ def test_rows_stop_when_the_next_page_has_no_header():
     (((56, "Byte(s)"), (128, "Field"), (149, "Name"), (272, "Static"), (308, "Description")), "byte"),
     (((56, "Bit(s)"), (128, "Field"), (149, "Name"), (289, "Static?"), (368, "Description")), "bit"),
     (((56, "Bit(s)"), (128, "Field"), (149, "Name"), (308, "Description")), None),
+    # Recognised by role: the words between the unit and the Static column name the column.
+    (((56, "Bit(s)"), (128, "Field"), (272, "Static"), (308, "Description")), "bit"),
+    (((56, "Bit(s)"), (128, "Parameter"), (272, "Static"), (308, "Description")), "bit"),
+    (((56, "Byte(s)"), (128, "Field"), (149, "Name"), (272, "Static?"), (308, "Description")), "byte"),
+    # No Static column, or one that is not before Description: not a layout that has a static value.
+    (((56, "Bit(s)"), (128, "Field"), (308, "Description")), None),
+    (((56, "Bit(s)"), (128, "Field"), (149, "Name"), (250, "Applic-"), (308, "Description")), None),
+    (((56, "Bit(s)"), (272, "Static"), (308, "Description")), None),
+    (((56, "Value"), (128, "Field"), (272, "Static"), (308, "Description")), None),
 ])
 def test_header_columns(words, unit):
     cols = header_columns(_line(1, 100, *words))
     assert (cols.unit if cols else None) == unit
+
+
+def test_header_edges_come_from_the_first_word_of_each_column():
+    cols = header_columns(_line(1, 100, (56, "Bit(s)"), (128, "Parameter"), (272, "Static"), (308, "Description")))
+    assert cols.edges == (56, 128, 272, 308)
+    cols = header_columns(_line(1, 100, (56, "Bit(s)"), (128, "Field"), (149, "Name"), (272, "Static"),
+                                (308, "Description")))
+    assert cols.edges == (56, 128, 272, 308)
+
+
+def test_looks_like_header_is_any_layout_that_opens_with_a_unit_and_ends_in_description():
+    assert looks_like_header(_line(1, 100, (56, "Bit(s)"), (128, "Field"), (308, "Description")))
+    assert looks_like_header(_line(1, 100, (56, "Byte(s)"), (128, "Field"), (250, "Applic-"), (308, "Description")))
+    assert not looks_like_header(_line(1, 100, (56, "Value"), (128, "Message"), (308, "Description")))
+    assert not looks_like_header(_line(1, 100, (56, "Bit(s)"), (308, "Description")))
+
+
+def _table_title(table="9.1", title="Widget Data Block"):
+    return _line(1, 80, (54, "Table"), (88, f"{table}."), *[(118 + 40 * i, w) for i, w in enumerate(title.split())])
+
+
+NO_STATIC_HEADER = ((56, "Bit(s)"), (128, "Field"), (308, "Description"))
+
+
+def test_a_wanted_table_with_an_unrecognised_header_is_a_problem_not_a_missing_table():
+    lines = [_table_title("9.2", "Widget Flags"), _line(1, 100, *NO_STATIC_HEADER),
+             _line(1, 113, (56, "31"), (128, "A"), (308, "Says."))]
+    titled: set[str] = set()
+    objects, found = parse_tables(lines, {"9.2"}, None, titled)
+    assert objects == [] and titled == {"9.2"}
+    assert found == ["Table 9.2: header row not recognised on page 1: 'Bit(s) Field Description' "
+                     "(a field table needs a Static column before Description)"]
+
+
+def test_a_wanted_table_followed_by_another_layout_is_a_problem():
+    lines = [_table_title("9.3", "Widget Types"), _line(1, 100, (56, "Value"), (128, "Message"), (308, "Type"))]
+    titled: set[str] = set()
+    _, found = parse_tables(lines, {"9.3"}, None, titled)
+    assert titled == {"9.3"}
+    assert found == ["Table 9.3: header row not recognised on page 1: 'Value Message Type'"]
+
+
+def test_a_title_the_document_lacks_is_not_titled_and_an_unwanted_one_is_ignored():
+    lines = [_table_title("9.2", "Widget Flags"), _line(1, 100, *NO_STATIC_HEADER)]
+    titled: set[str] = set()
+    assert parse_tables(lines, {"9.7"}, None, titled) == ([], []) and not titled
+    assert parse_tables(lines) == ([], [])  # no wanted set: it may be any table of the document
+
+
+def test_the_title_loop_does_not_swallow_a_header_without_a_static_column():
+    lines = [_table_title("9.2", "Widget Flags"), _line(1, 100, *NO_STATIC_HEADER)]
+    objects, found = parse_tables(lines, {"9.2"})
+    assert found and "'Bit(s) Field Description'" in found[0]
+
+
+def test_other_header_layouts_extract_with_the_name_column_where_the_words_are():
+    for name_header in ("Parameter", "Field"):
+        header = ((56, "Bit(s)"), (128, name_header), (272, "Static"), (308, "Description"))
+        lines = [_table_title(), _line(1, 100, *header),
+                 _line(1, 113, (56, "31...16"), (128, "Load"), (272, "No"), (308, "Heavy.")),
+                 _line(1, 126, (56, "15...0"), (128, "Spin"), (272, "Yes"), (308, "Fast."))]
+        (obj,), found = parse_tables(lines, {"9.1"})
+        assert not found
+        assert [(f["bit_field"], f["name"], f["static"]) for f in obj["fields"]] == [
+            ("31-16", "Load", False), ("15-0", "Spin", True)]
+
+
+# ---- unreadable first cells ---------------------------------------------------------
+
+BYTE_HEADER = ((56, "Byte(s)"), (128, "Field"), (149, "Name"), (272, "Static"), (308, "Description"))
+
+
+def test_parse_cell_reads_a_b_prefix_only_in_a_bit_column():
+    assert parse_cell("B19...10", "bit") == (19, 10)
+    assert parse_cell("B9...0", "bit") == (9, 0)
+    assert parse_cell("B7", "bit") == (7, 7)
+    assert parse_cell("31...28", "bit") == (31, 28)
+    assert parse_cell("B3...0", "byte") is None  # ambiguous in a Byte(s) column
+    for text in ("N...4", "N...2", "BB3", "b", "Bit 3", "B", "19...B10", "1."):
+        assert parse_cell(text, "bit") is None, text
+
+
+def test_an_unreadable_row_is_a_problem_and_does_not_end_the_table():
+    lines = [
+        _line(1, 100, *BYTE_HEADER),
+        _line(1, 113, (56, "3...0"), (128, "Fixed"), (272, "No"), (308, "Four bytes.")),
+        # A variable-length row: no fixed range, Yes/No at the Static column.
+        _line(1, 126, (56, "N...4"), (128, "Manufacturer"), (171, "String"), (272, "No"), (308, "Up to 21 chars.")),
+        _line(1, 135, (308, "More of the same row.")),
+        _line(1, 150, (56, "5...4"), (128, "After"), (272, "Yes"), (308, "Still in the table.")),
+    ]
+    problems: list[str] = []
+    rows = _rows(lines, 1, header_columns(lines[0]), "6.66", problems)
+    assert [r.range_text for r in rows] == ["3...0", "5...4"]
+    assert problems == ["Table 6.66: first-column cell 'N...4' on page 1 is not a byte range, so its row was "
+                        "not extracted (a variable-length row has no fixed range)"]
+    # The skipped row's second line did not become part of the row above it.
+    assert [c.text for c in rows[0].description] == ["Four bytes."]
+
+
+def test_a_b_prefix_in_a_byte_table_is_a_problem_in_a_bit_table_it_is_a_row():
+    row = lambda unit_header, cell: [  # noqa: E731
+        _line(1, 100, *unit_header),
+        _line(1, 113, (56, cell), (128, "Operating"), (272, "No"), (308, "Power."))]
+    problems: list[str] = []
+    assert _rows(row(HEADER, "B19...10"), 1, header_columns(row(HEADER, "")[0]), "6.20", problems)[0].range_text \
+        == "B19...10"
+    assert not problems
+    lines = row(BYTE_HEADER, "B3...0")
+    assert _rows(lines, 1, header_columns(lines[0]), "6.99", problems) == []
+    assert problems and "'B3...0'" in problems[0] and "not a byte range" in problems[0]
+
+
+def test_text_under_the_table_ends_it_without_a_problem():
+    problems: list[str] = []
+    lines = [
+        _line(1, 100, *HEADER),
+        _line(1, 113, (56, "31...16"), (128, "Load"), (272, "No"), (308, "Heavy.")),
+        # A footnote at the first column's own x0 (56.2): it has no Yes/No at the Static column.
+        _line(1, 130, (56, "1."), (65, "Field"), (85, "Shall"), (106, "be"), (117, "ignored"), (146, "when")),
+        _line(1, 143, (56, "15...0"), (128, "Spin"), (272, "Yes"), (308, "Fast.")),
+    ]
+    rows = _rows(lines, 1, header_columns(lines[0]), "9.1", problems)
+    assert [r.range_text for r in rows] == ["31...16"] and not problems
+
+
+@pytest.mark.parametrize("x, text", [
+    (54, "Note: This is prose."),                   # body text starts 2 pt left of the first column
+    (54, "6.4.2.1.2. Battery RDO"),                 # a section heading
+    (72, "• Request"),                              # a list item
+])
+def test_body_text_ends_the_table_without_a_problem(x, text):
+    problems: list[str] = []
+    lines = [_line(1, 100, *HEADER), _line(1, 113, (56, "31"), (128, "A"), (272, "Yes")),
+             _line(1, 140, (x, text.split()[0]), *[(x + 40 + 10 * i, w) for i, w in enumerate(text.split()[1:])])]
+    assert len(_rows(lines, 1, header_columns(lines[0]), "9.1", problems)) == 1
+    assert not problems
+
+
+def test_a_yes_in_running_text_does_not_make_a_row():
+    """Only a Yes/No that starts at the Static column counts."""
+    problems: list[str] = []
+    lines = [_line(1, 100, *HEADER), _line(1, 113, (56, "31"), (128, "A"), (272, "Yes")),
+             _line(1, 140, (56, "Footnote"), (110, "text"), (150, "that"), (190, "says"), (231, "Yes"), (251, "or"),
+                   (330, "No"))]
+    assert len(_rows(lines, 1, header_columns(lines[0]), "9.1", problems)) == 1
+    assert not problems
+
+
+def test_a_range_shaped_cell_at_the_column_is_a_row_even_without_a_static_word():
+    """A row whose Static cell sits on a later line still starts with its unreadable range."""
+    problems: list[str] = []
+    lines = [_line(1, 100, *BYTE_HEADER), _line(1, 113, (56, "3...0"), (128, "A"), (272, "Yes")),
+             _line(1, 126, (56, "N...4"), (128, "Manufacturer"), (308, "Up to 21 chars.")),
+             _line(1, 140, (272, "No"))]
+    rows = _rows(lines, 1, header_columns(lines[0]), "6.66", problems)
+    assert len(rows) == 1 and len(problems) == 1 and "'N...4'" in problems[0]
+    assert rows[0].static == ["Yes"]  # the skipped row's "No" did not join the row above
+
+
+def test_an_unreadable_row_reaches_parse_tables_problems():
+    lines = [_table_title("9.4", "Widget Message"), _line(1, 100, *BYTE_HEADER),
+             _line(1, 113, (56, "3...0"), (128, "Fixed"), (272, "No"), (308, "Four bytes.")),
+             _line(1, 126, (56, "N...4"), (128, "Data"), (272, "No"), (308, "Up to 21."))]
+    (obj,), found = parse_tables(lines, {"9.4"})
+    assert obj["width"] == 32 and len(obj["fields"]) == 1
+    assert len(found) == 1 and found[0].startswith("Table 9.4: first-column cell 'N...4' on page 1")
 
 
 # ---- validator ----------------------------------------------------------------------
@@ -357,6 +539,7 @@ def test_compare_objects_cites_the_rows_page():
     ref = {"document": _fixture_data()["document"], "registers": _fixture_data()["registers"]}
     _fld(ref, "2.10", "Spin Limit")["page"] = 15
     data = _fixture_data()
+    _fld(data, "2.10", "Spin Limit")["source_page"] = 15
     _fld(data, "2.10", "Spin Limit")["static"] = False
     _obj(data, "2.10")["width"] = 40
     report = Report()
@@ -399,9 +582,10 @@ def test_compare_objects_errors(mutate, expected):
     lambda d: _fld(d, "2.10", "Max Load").update(description="Something else entirely, in other words."),
     lambda d: _fld(d, "2.9", "Widget Serial")["values"].update({"FFFFh": "Not known at all, ever"}),
 ])
-def test_compare_objects_prose_is_a_warning(mutate):
+def test_compare_objects_prose_is_an_error(mutate):
+    # The USB-IF extraction is deterministic, so edited text is an error, not a warning.
     report = _compare(mutate)
-    assert report.findings and all(f.severity == "warning" for f in report.findings)
+    assert report.findings and all(f.severity == "error" for f in report.findings)
 
 
 def test_compare_objects_hyphenation_is_not_a_difference():
@@ -653,6 +837,23 @@ def test_usb_pd_document_identity(usb_pd):
 
 
 @needs_pdf
+def test_usb_pd_committed_json_reproduces_exactly(usb_pd):
+    # CLAUDE.md promises that re-extracting the PDF reproduces the committed JSON exactly.
+    committed = json.loads((ROOT / "specifications" / "USB_PD" / "usb_pd_objects_extracted.json").read_text())
+    assert committed == to_data(usb_pd[1])
+
+
+@needs_pdf
+def test_usb_pd_committed_manifest_validates_cli():
+    # The fresh-extraction test below proves nothing about the committed file; this one does.
+    manifest = ROOT / "specifications" / "USB_PD" / "specification.json"
+    result = subprocess.run([sys.executable, "tools/validate_registers.py", str(manifest), "--pdf", str(USB_PD_PDF)],
+                            cwd=ROOT, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "0 error(s)" in result.stdout
+
+
+@needs_pdf
 def test_usb_pd_tables(usb_pd):
     _, ref = usb_pd
     assert not ref["problems"] and not ref["missing"]
@@ -829,3 +1030,127 @@ def test_usb_pd_extract_cli(usb_pd, tmp_path):
     data = json.loads(out.read_text())
     assert set(data) == {"document", "registers"}
     assert all("page" not in f for o in data["registers"] for f in o["fields"])
+
+
+# ---- tables outside the committed scope (needs the USB PD PDF) ---------------------------
+#
+# Real tables that exercise the parser on layouts the 16 in-scope tables do not use. They are
+# not in the committed manifest or data; a temp manifest names them. Chapter 6 sits on pages
+# 130-210, which keeps each extraction to about a second.
+
+OTHER_TABLES = ["6.10", "6.20", "6.32", "6.55", "6.66"]
+OTHER_PAGES = (130, 210)
+
+
+@pytest.fixture(scope="module")
+def other_tables(tmp_path_factory):
+    """(manifest path, extraction) for OTHER_TABLES."""
+    pytest.importorskip("pdfplumber", reason="needs the tools group")
+    from usbif_tables import extract
+    folder = tmp_path_factory.mktemp("other_tables")
+    manifest = {"kind": "specification", "server_name": "usb-pd-other", "device_name": "USB PD R3.3",
+                "uri_scheme": "usbpdother", "registers_file": "objects.json",
+                "schema_file": str(FIXTURE_SCHEMA), "document_format": "usbif", "document_prefix": "USB_PD",
+                "tables": OTHER_TABLES}
+    path = folder / "specification.json"
+    path.write_text(json.dumps(manifest))
+    return path, extract(USB_PD_PDF, OTHER_TABLES, "USB_PD", OTHER_PAGES)
+
+
+def _other_problems(ref, table):
+    return [p for p in ref["problems"] if p.startswith(f"Table {table}:")]
+
+
+@needs_pdf
+def test_variable_length_row_is_a_problem_not_the_end_of_the_table(other_tables):
+    _, ref = other_tables
+    assert _other_problems(ref, "6.66") == [
+        "Table 6.66: first-column cell 'N...4' on page 195 is not a byte range, so its row was not "
+        "extracted (a variable-length row has no fixed range)"]
+    obj = _obj(ref, "6.66")
+    assert [f["name"] for f in obj["fields"]] == ["VID", "PID"]
+    assert "6.66" not in ref["missing"] + ref["unreadable"]
+
+
+@needs_pdf
+def test_b_prefixed_bit_ranges_are_read(other_tables):
+    """Battery RDO writes its last two rows as 'B19...10' and 'B9...0'; with them the 32 bits tile."""
+    _, ref = other_tables
+    assert not _other_problems(ref, "6.20")
+    obj = _obj(ref, "6.20")
+    assert obj["width"] == 32 and obj["source_page"] == 142
+    bits = [f["bit_field"] for f in obj["fields"]]
+    assert bits[-3:] == ["21-20", "19-10", "9-0"]
+    assert [f["name"] for f in obj["fields"][-2:]] == ["Operating Power", "Maximum Operating Power"]
+    covered = sorted(b for f in obj["fields"] for b in range(int(f["bit_field"].split("-")[1]),
+                                                              int(f["bit_field"].split("-")[0]) + 1))
+    assert covered == list(range(32))
+
+
+@needs_pdf
+def test_header_without_static_is_reported_apart_from_a_missing_table(other_tables):
+    _, ref = other_tables
+    assert _other_problems(ref, "6.55") == [
+        "Table 6.55: header row not recognised on page 181: 'Bit(s) Field Description' "
+        "(a field table needs a Static column before Description)"]
+    assert "6.55" in ref["unreadable"] and "6.55" not in ref["missing"]
+    assert not any(o["table"] == "6.55" for o in ref["registers"])
+
+
+@needs_pdf
+def test_header_with_field_in_place_of_field_name_is_read(other_tables):
+    """Table 6.10 (Bit(s) Field Static Description) now extracts, rows as the PDF prints them."""
+    _, ref = other_tables
+    assert not _other_problems(ref, "6.10")
+    obj = _obj(ref, "6.10")
+    assert (obj["name"], obj["width"], obj["source_page"]) == ("Fixed PDO (>5V)", 32, 134)
+    assert [(f["bit_field"], f["name"], f["static"]) for f in obj["fields"]] == [
+        ("31-30", "PDO Type", True), ("29-22", "Device Flags", False), ("21-20", "Peak Current", False),
+        ("19-10", "Voltage", False), ("9-0", "Maximum/Operational Current", False)]
+    assert obj["fields"][0]["values"]["00b"].startswith("Fixed")
+
+
+@needs_pdf
+def test_header_with_centered_text_is_reported_not_misread(other_tables):
+    """Table 6.32 centres its header words, so the columns the first words give are wrong. The
+    rows come out garbled, and the Static check says so; it must not pass as extracted."""
+    _, ref = other_tables
+    problems = _other_problems(ref, "6.32")
+    assert problems and all("Static column reads" in p for p in problems)
+
+
+@needs_pdf
+def test_extract_cli_exits_1_for_unreadable_tables(other_tables, tmp_path):
+    manifest, _ = other_tables
+    out = tmp_path / "out.json"
+    result = _run("tools/extract_registers.py", str(USB_PD_PDF), "--manifest", str(manifest), "-o", str(out),
+                  "--pages", "130-210")
+    assert result.returncode == 1
+    assert "problem: Table 6.66: first-column cell 'N...4' on page 195" in result.stderr
+    assert "problem: Table 6.55: header row not recognised on page 181" in result.stderr
+    assert "not found:" not in result.stderr
+
+
+@needs_pdf
+def test_validator_does_not_pass_or_blame_the_document_for_unreadable_tables(other_tables, tmp_path):
+    manifest, ref = other_tables
+    from usbif_tables import to_data
+    data = tmp_path / "objects.json"
+    data.write_text(json.dumps(to_data(ref)))
+    result = _run("tools/validate_registers.py", str(manifest), "--pdf", str(USB_PD_PDF), "--registers", str(data),
+                  "--pages", "130-210")
+    assert result.returncode == 1, result.stdout
+    assert "same in source document" not in result.stdout
+    assert "the PDF table did not parse cleanly: Table 6.66: first-column cell 'N...4'" in result.stdout
+    assert "the PDF table did not parse cleanly: Table 6.55: header row not recognised" in result.stdout
+    assert "not found in the PDF" not in result.stdout  # the title is found; the table is unreadable
+
+
+@needs_pdf
+def test_discover_reports_extractor_problems_and_exits_1(other_tables):
+    manifest, _ = other_tables
+    result = _run("tools/document_issues.py", "discover", str(manifest), "--pdf", str(USB_PD_PDF))
+    assert result.returncode == 1
+    assert "No unrecorded structural issues" not in result.stdout
+    assert "problem: Table 6.66" in result.stderr and "problem: Table 6.55" in result.stderr
+    assert result.stdout.strip() == ""  # no issue is drafted from a partial extraction

@@ -98,6 +98,7 @@ Never invent a bit position, value, or table. The parser reads them from the PDF
    `source_page`, and `fields`, and optionally has `aliases` and `description`; it has
    no `offset` or `reset`. A field has `bit_field`, `name`,
    `static` (true or false, from the Static column), and optionally `byte_field`,
+   `source_page` (only when the row starts on a later page than the object's),
    `values`, `values_by_context`, and `subfields`. The `document` block requires the
    specification's id, revision, version, and date, and allows a title. `additionalProperties` is false
    at every level.
@@ -114,7 +115,12 @@ Never invent a bit position, value, or table. The parser reads them from the PDF
    that the specification defines only in description text as `subfields`, and takes
    `aliases` from the abbreviation in a table title. Do not edit the output by hand:
    the validator compares it, aliases included, with a fresh extraction, so a missing
-   alias or a wrong field is a parser fix. On a new revision, extract to a candidate
+   alias or a wrong field is a parser fix. The parser recognises the header row by role
+   (`Bit(s)` or `Byte(s)`, then a name column, then `Static`, then `Description`). A
+   table without a Static column, or with a row whose first cell is not a fixed range
+   (such as a variable-length `N...4` row), is reported as a problem and
+   `extract_registers.py` exits 1; tables whose header words are centred over
+   left-aligned rows (the PDO tables 6.13 to 6.17, and 6.32) are not extracted. On a new revision, extract to a candidate
    file and review it with `tools/diff_registers.py <current>.json <candidate>.json`
    before replacing the current file.
 5. Validate. Follow the Shared onboarding steps section of `AGENTS.md`: schema and
@@ -157,8 +163,9 @@ Never invent a bit position, value, or table. The parser reads them from the PDF
    `DEVICE_CONFIG=specifications/<NAME>/specification.json uv run server.py`.
 10. Optional: cross-reference devices. A device that carries this specification's
     objects lists where in `devices/<device>/spec_refs.json`, and
-    `tests/test_spec_refs.py` checks that every reference lines up. The format and
-    the check are in the Cross-references from devices to specifications section of
+    `tests/test_spec_refs.py` checks every device's `spec_refs.json` structurally;
+    add the device's coverage pins (`MAPPED_REGISTERS`, `UNMAPPED_BITS`) in that test.
+    The format and the check are in the Cross-references from devices to specifications section of
     `AGENTS.md`.
 
 ## Done criteria

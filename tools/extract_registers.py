@@ -367,8 +367,8 @@ def extract_for(pdf_path: Path, manifest_path: Path, pages: tuple[int, int] | No
     """Extract pdf_path with the parser the manifest's document_format selects.
 
     A TI document gives extract()'s result. A USB-IF specification gives
-    {"document", "registers", "problems", "missing"} for the manifest's tables
-    (see usbif_tables.extract).
+    {"document", "registers", "problems", "missing", "unreadable",
+    "hyphen_joins"} for the manifest's tables (see usbif_tables.extract).
     """
     manifest = json.loads(manifest_path.read_text())
     if document_format(manifest) == "ti":
@@ -451,7 +451,7 @@ def _main_usbif(args: argparse.Namespace) -> int:
         print(f"problem: {problem}", file=sys.stderr)
     if ref["missing"]:
         print(f"not found: Table {', Table '.join(ref['missing'])}", file=sys.stderr)
-    return 1 if ref["problems"] or ref["missing"] else 0
+    return 1 if ref["problems"] or ref["missing"] or ref.get("unreadable") else 0
 
 
 if __name__ == "__main__":

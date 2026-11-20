@@ -67,7 +67,7 @@ from typing import Any
 import jsonschema
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from document_issues import feedback_rules, load_issues, matches, problems  # noqa: E402
+from document_issues import feedback_problems, feedback_rules, load_issues, matches, problems  # noqa: E402
 from table_numbers import TABLE_NUMBER, table_sort_key  # noqa: E402
 # extract_registers (and pdfplumber) load only when a PDF is compared, so the
 # offline checks need nothing beyond jsonschema.
@@ -279,8 +279,11 @@ def check_schema(data: dict, schema_path: Path, report: Report) -> None:
 
 
 def lookup_name(text: str) -> str:
-    """A name as the server looks it up: case, spaces, and underscores do not matter."""
-    return norm_name(text.replace("_", " "))
+    """A name as the server keys it (server.register_key): stripped, upper case, spaces as underscores.
+
+    Kept identical to the server on purpose: it does not collapse runs of
+    whitespace or drop underscores, so only names it would merge are merged here."""
+    return text.strip().upper().replace(" ", "_")
 
 
 def _check_alias_names(regs: list[dict], report: Report) -> None:
@@ -298,6 +301,7 @@ def check_structure(data: dict, report: Report) -> None:
     seen_off: dict[int, str] = {}
     seen_name: dict[str, str] = {}
     seen_alias: dict[str, str] = {}
+    seen_table: dict[str, str] = {}
     _check_alias_names(regs, report)
     for reg in regs:
         label = reg_label(reg)
@@ -306,10 +310,17 @@ def check_structure(data: dict, report: Report) -> None:
             if off in seen_off:
                 report.error("unique", label, f"offset also used by {seen_off[off]}")
             seen_off[off] = label
-        key = norm_name(reg.get("name", ""))
+        key = lookup_name(reg.get("name", ""))
         if key in seen_name:
             report.error("unique", label, f"name also used by {seen_name[key]}")
         seen_name[key] = label
+        # The server's table index keeps the last of two objects with one table number.
+        table = reg.get("table")
+        if table is not None:
+            tkey = str(table).strip().casefold()
+            if tkey in seen_table:
+                report.error("unique", label, f"table {table} also used by {seen_table[tkey]}")
+            seen_table[tkey] = label
         for alias in reg.get("aliases") or []:
             akey = lookup_name(alias)
             if akey in seen_alias:
@@ -529,15 +540,18 @@ def _compare_spec_prose(ours: str | None, theirs: str | None, where: str, page: 
     a, b = norm_spec_prose(ours), norm_spec_prose(theirs)
     if a == b:
         return
-    ratio = similarity(a, b)
-    if ratio < DESC_MIN_RATIO:
-        report.warn("description", where,
-                    f"{what} differs (similarity {ratio:.2f}); PDF: {(theirs or '')[:160]!r}", page)
+    # The USB-IF extraction is deterministic, so any difference left after
+    # normalization is an edit to the JSON (a swapped 0b/1b, 20mV -> 25mV), not noise.
+    at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    lo = max(0, at - 30)
+    report.error("description", where,
+                 f"{what} differs from the PDF at offset {at}; PDF: ...{b[lo:at + 50]!r}; "
+                 f"JSON: ...{a[lo:at + 50]!r}", page)
 
 
 def _compare_spec_values(ours: dict | None, theirs: dict | None, where: str, page: int | None,
                          report: Report, context: str = "") -> None:
-    """Value keys must match exactly; their text is compared as prose (warnings)."""
+    """Value keys and their normalized text must match exactly."""
     suffix = f" ({context})" if context else ""
     ours, theirs = ours or {}, theirs or {}
     for key in theirs:
@@ -588,10 +602,12 @@ def compare_objects(data: dict, ref: dict, report: Report, tables: list[str] | N
     """Compare a specification's data objects with the PDF's tables (usbif_tables.extract).
 
     Objects are matched by table number and fields by bit range. Names,
-    aliases, widths, source pages, static flags, byte ranges, value keys,
+    aliases, widths, source pages (the object's, and each field's: its own
+    source_page, else the object's), static flags, byte ranges, value keys,
     value contexts, and sub-fields (bit ranges, names, value keys) must match;
-    descriptions and value text are compared as prose and differ only as
-    warnings. tables, the manifest's table list, must each appear once.
+    descriptions and value text are compared as normalized prose and any
+    difference is an error. tables, the manifest's table list, must each appear once.
+    The extraction's problems and missing tables are errors too.
     """
     _compare_document(data, ref, report)
     ours: dict[str, dict] = {}
@@ -606,8 +622,11 @@ def compare_objects(data: dict, ref: dict, report: Report, tables: list[str] | N
             report.error("summary", f"Table {table}", "in the manifest's tables but missing from the JSON")
     for table in ref.get("missing", []):
         report.error("summary", f"Table {table}", "in the manifest's tables but not found in the PDF")
+    # A table the extractor could not read whole (an unreadable header or row cell) is an
+    # error: the comparison below would pass on what was read, and the JSON, extracted the
+    # same way, would agree with it. These are the extractor's findings, not the document's.
     for problem in ref.get("problems", []):
-        report.warn("summary", "(PDF)", f"the PDF table did not parse cleanly: {problem}")
+        report.error("summary", "(PDF)", f"the PDF table did not parse cleanly: {problem}")
 
     for table, reg in sorted(ours.items(), key=lambda kv: table_sort_key(kv[0])):
         label = reg_label(reg)
@@ -615,7 +634,8 @@ def compare_objects(data: dict, ref: dict, report: Report, tables: list[str] | N
             report.error("summary", label, "not in the manifest's tables")
         rref = theirs.get(table)
         if rref is None:
-            if table not in ref.get("missing", []):
+            # Reported above: title not in the PDF (missing), or in it but unreadable (a problem).
+            if table not in ref.get("missing", []) and table not in ref.get("unreadable", []):
                 report.error("summary", label, "not found in the PDF")
             continue
         page = rref.get("source_page")
@@ -641,6 +661,11 @@ def compare_objects(data: dict, ref: dict, report: Report, tables: list[str] | N
             elif f is None:
                 report.error("field", f"{where} {g['name']}", "in the PDF but missing from the JSON", fpage)
             else:
+                own = f.get("source_page", reg.get("source_page"))
+                if own != fpage:
+                    report.error("field", f"{where} {f['name']}",
+                                 f"page {own} != PDF {fpage}"
+                                 + ("" if "source_page" in f else " (the field has no source_page of its own)"), fpage)
                 _compare_object_field(f, g, f"{where} {f['name']}", fpage, report)
 
 
@@ -730,7 +755,12 @@ def main() -> int:
 
     report = Report()
     issues = load_issues(args.manifest)
-    for problem in problems(issues, feedback_rules(manifest)):
+    # A rejected feedback block applies no rules: feedback_rules cannot read a malformed one.
+    bad_block = feedback_problems(manifest)
+    for problem in bad_block:
+        report.error("manifest", str(args.manifest), problem)
+    rules = None if bad_block else feedback_rules(manifest)
+    for problem in problems(issues, rules):
         report.error("known-issues", "known_document_issues.json", problem)
     check_schema(data, base / manifest.get("schema_file", ""), report)
     check_structure(data, report)
@@ -741,7 +771,10 @@ def main() -> int:
     if args.pdf:
         from extract_registers import _parse_pages, extract_for
         ref = extract_for(args.pdf, args.manifest, _parse_pages(args.pages))
-        mark_source_issues(report, ref)
+        # An extraction that could not read a table whole says nothing about the document:
+        # its structural findings are the extractor's, so none is downgraded to "same in source document".
+        if not (ref.get("problems") or ref.get("missing") or ref.get("unreadable")):
+            mark_source_issues(report, ref)
         if usbif:
             compare_objects(data, ref, report, manifest.get("tables"))
         else:

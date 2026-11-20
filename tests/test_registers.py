@@ -541,3 +541,108 @@ def test_device_value_keys_keep_device_rules():
         "value key 'x1b' does not parse",
         "value key 100h does not fit in 8 bit(s)",
     ]
+
+
+# ---- one kind per manifest, search, sub-field bit note -----------------------
+
+def _run_server(manifest, code):
+    env = dict(os.environ, DEVICE_CONFIG=str(manifest))
+    return subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env,
+                          capture_output=True, text=True)
+
+
+def _copy_folder(src_manifest, dst):
+    import shutil
+    shutil.copytree(src_manifest.parent, dst, ignore=shutil.ignore_patterns("docs", "__pycache__"))
+    return dst / src_manifest.name
+
+
+def test_device_entry_without_offset_is_logged_and_skipped(tmp_path):
+    bq = ROOT / "devices" / "bq25798" / "device.json"
+    manifest = _copy_folder(bq, tmp_path / "dev")
+    manifest_data = json.loads(manifest.read_text())
+    path = manifest.parent / manifest_data["registers_file"]
+    data = json.loads(path.read_text())
+    broken = data["registers"][0]["name"]
+    del data["registers"][0]["offset"]
+    path.write_text(json.dumps(data))
+    run = _run_server(manifest, "import server; print(server.list_registers()); "
+                                "print(server.get_register(%r))" % broken)
+    assert run.returncode == 0, run.stderr
+    assert f"Not serving {broken!r}" in run.stderr
+    assert " ERROR " in run.stderr
+    assert f"registers ({len(data['registers']) - 1})" in run.stdout
+    assert f"Register '{broken}' not found" in run.stdout
+
+
+def test_specification_data_under_device_manifest_fails_at_startup(tmp_path):
+    manifest = _copy_folder(SPEC_FIXTURE, tmp_path / "spec")
+    manifest_data = json.loads(manifest.read_text())
+    del manifest_data["kind"]
+    manifest.write_text(json.dumps(manifest_data))
+    run = _run_server(manifest, "import server")
+    assert run.returncode != 0
+    assert "Manifest kind 'device' and the data" in run.stderr
+    assert 'Add "kind": "specification"' in run.stderr
+
+
+def test_specification_entry_without_table_is_skipped(tmp_path):
+    manifest = _copy_folder(SPEC_FIXTURE, tmp_path / "spec")
+    path = manifest.parent / json.loads(manifest.read_text())["registers_file"]
+    data = json.loads(path.read_text())
+    broken = data["registers"][0]["name"]
+    del data["registers"][0]["table"]
+    path.write_text(json.dumps(data))
+    run = _run_server(manifest, "import server; print(server.list_registers())")
+    assert run.returncode == 0, run.stderr
+    assert f"Not serving {broken!r}" in run.stderr
+    assert broken.upper().replace(" ", "_") not in run.stdout
+
+
+SEARCH_PROBE = r"""
+import json, server
+print(json.dumps({q: server.search_register(q) for q in %r}))
+"""
+
+
+def _search(manifest, queries):
+    run = _run_server(manifest, SEARCH_PROBE % (queries,))
+    assert run.returncode == 0, run.stderr
+    return json.loads(run.stdout.strip().splitlines()[-1])
+
+
+def test_fixture_search_matches_field_and_sub_field_names():
+    # "Cooling Mode" is a sub-field of Feature Flags, "Widget Class" a field of Table 2.9.
+    found = _search(SPEC_FIXTURE, ["cooling mode", "widget class", "no such term"])
+    assert "WIDGET_CAPABILITY_DATA_BLOCK (Table 2.10)" in found["cooling mode"]
+    assert "(Table 2.9)" in found["widget class"]
+    assert found["no such term"].startswith("No data objects found")
+
+
+def test_fixture_version_like_query_is_not_a_table_number(tmp_path):
+    # Add an object named like a versioned VDO; "v1.3" is table-shaped but names no table.
+    manifest = _copy_folder(SPEC_FIXTURE, tmp_path / "spec")
+    path = manifest.parent / json.loads(manifest.read_text())["registers_file"]
+    data = json.loads(path.read_text())
+    clone = copy.deepcopy(data["registers"][0])
+    clone.update(name="Gadget VDO (v1.3)", table="9.9", aliases=[])
+    data["registers"].append(clone)
+    path.write_text(json.dumps(data))
+    found = _search(manifest, ["v1.3", "9.9", "Table 9.9", "2.1"])
+    assert "(Table 9.9)" in found["v1.3"]
+    assert found["9.9"].count("**") == 2 and "(Table 9.9)" in found["9.9"]
+    assert found["Table 9.9"] == found["9.9"].replace("'9.9'", "'Table 9.9'")
+    assert found["2.1"].startswith("No data objects found"), "'2.1' must not match Table 2.10 by prefix"
+
+
+def test_fixture_sub_field_text_notes_field_relative_bits():
+    # Feature Flags starts above bit 0 and has sub-fields, so it needs the mapping line.
+    probe = ("import json, server; print(json.dumps({'get': server.get_register('WCDB'),"
+             "'explain': server.explain_bitfield('WCDB', 'Feature Flags'),"
+             "'search': server.search_register('WCDB'),"
+             "'resource': server.register_resource('WCDB')}))")
+    run = _run_server(SPEC_FIXTURE, probe)
+    assert run.returncode == 0, run.stderr
+    out = json.loads(run.stdout.strip().splitlines()[-1])
+    for where, text in out.items():
+        assert text.count("count from this field's own bit 0 (field bit 0 = object bit ") == 1, where

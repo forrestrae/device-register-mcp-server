@@ -130,6 +130,14 @@ def feedback_problems(manifest: dict[str, Any]) -> list[str]:
     else:
         out += [f"feedback rule {key!r} is unknown; use {', '.join(RULE_KEYS)}"
                 for key in rules if key not in RULE_KEYS]
+        # A wrongly typed value would otherwise crash later (page_max "50" in a length
+        # comparison) or silently turn a rule off, so each is checked here.
+        out += [f"feedback rule {key!r} must be true or false"
+                for key in ("ascii_only", "reject_markup") if key in rules and not isinstance(rules[key], bool)]
+        page_max = rules.get("page_max")
+        # bool is an int in Python, so True would pass an int check.
+        if "page_max" in rules and (isinstance(page_max, bool) or not isinstance(page_max, int) or page_max < 1):
+            out.append("feedback rule 'page_max' must be a positive integer")
     return out
 
 
@@ -418,13 +426,32 @@ def mark_reported(manifest_path: Path, ids: list[str], when: date) -> list[str]:
 
 # ---- discovery ----------------------------------------------------------------
 
-def discover(manifest_path: Path, pdf: Path) -> list[dict[str, Any]]:
-    """Candidate issues: structural problems present in the PDF itself."""
+def extraction_problems(ref: dict[str, Any]) -> list[str]:
+    """What a specification extraction could not read: its problems, then a line per
+    table whose title is not in the document. Empty for a clean extraction or a TI
+    document, whose extraction reports none."""
+    missing = [f"Table {t}: title not found in the PDF" for t in ref.get("missing", [])]
+    return list(ref.get("problems", [])) + missing
+
+
+def discover(manifest_path: Path, pdf: Path, unread: list[str] | None = None) -> list[dict[str, Any]]:
+    """Candidate issues: structural problems present in the PDF itself.
+
+    When the extraction could not read every table (see extraction_problems), what
+    it did read says nothing reliable about the document: a dropped row looks like
+    a gap in the specification. Then no candidate is drafted and each problem is
+    appended to unread, when given, for the caller to show.
+    """
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from extract_registers import extract_for
     from validate_registers import Report, check_structure
 
     ref = extract_for(pdf, manifest_path)
+    found = extraction_problems(ref)
+    if found:
+        if unread is not None:
+            unread.extend(found)
+        return []
     doc = ref["document"].get("id", "")
     report = Report()
     check_structure(ref, report)
@@ -731,7 +758,14 @@ def main() -> int:
             print(f"\nAfter filing, record it: document_issues.py reported {args.manifest} ID")
         return 0
 
-    candidates = discover(args.manifest, args.pdf)
+    unread: list[str] = []
+    candidates = discover(args.manifest, args.pdf, unread)
+    if unread:
+        print(f"The extraction could not read the document cleanly ({len(unread)} problem(s)); "
+              "no issue is drafted from it. Fix the extractor or the manifest's tables first:", file=sys.stderr)
+        for problem in unread:
+            print(f"  problem: {problem}", file=sys.stderr)
+        return 1
     if not candidates:
         print("No unrecorded structural issues in the document.")
         return 0

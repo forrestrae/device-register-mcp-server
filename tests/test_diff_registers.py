@@ -66,3 +66,54 @@ def test_value_keys_that_are_not_numbers_stay_distinct():
     field["values"][key] += " and something else entirely different"
     out = "\n".join(diff(USB_PD, new, False))
     assert f"values reworded {key}" in out
+
+
+EXAMPLE = json.loads((ROOT / "tests/fixtures/spec_example/example_objects.json").read_text())
+
+
+def _sub_example() -> dict:
+    """The example data with one sub-field (description only) added to a field."""
+    data = copy.deepcopy(EXAMPLE)
+    field = data["registers"][0]["fields"][0]
+    field["subfields"] = [{"bit_field": "31-31", "name": "Top", "description": "Shall be zero."}]
+    return data
+
+
+def test_example_unchanged_reports_nothing():
+    assert diff(EXAMPLE, EXAMPLE, True)[-1].lstrip().startswith("0 added, 0 removed, 0 changed; 0 description(s)")
+
+
+def test_subfield_description_change_is_reported_and_counted():
+    old, new = _sub_example(), _sub_example()
+    new["registers"][0]["fields"][0]["subfields"][0]["description"] = "Bit 31 Shall be Reserved."
+    out = "\n".join(diff(old, new, True))
+    assert "sub-field [31-31] description 'Shall be zero.' -> 'Bit 31 Shall be Reserved.'" in out
+    assert "1 changed; 1 description(s) reworded" in out
+    quiet = "\n".join(diff(old, new, False))
+    assert "1 changed; 0 description(s)" not in quiet and "1 description(s) reworded" in quiet
+
+
+def test_value_notation_change_is_reported_for_data_objects():
+    new = copy.deepcopy(EXAMPLE)
+    values = new["registers"][0]["fields"][1]["values"]
+    values["0h"] = values.pop("0b")
+    out = "\n".join(diff(EXAMPLE, new, False))
+    assert "values added 0h='No alert'" in out and "values removed 0b" in out
+
+
+def test_one_word_value_text_change_is_reported_for_data_objects():
+    old = copy.deepcopy(EXAMPLE)
+    old["registers"][0]["fields"][1]["values"]["0b"] = "Drops below 20mV"
+    new = copy.deepcopy(old)
+    new["registers"][0]["fields"][1]["values"]["0b"] = "Drops below 25mV"
+    assert "values reworded 0b" in "\n".join(diff(old, new, False))
+
+
+def test_field_source_page_change_is_reported_for_data_objects():
+    old = copy.deepcopy(EXAMPLE)
+    new = copy.deepcopy(EXAMPLE)
+    new["registers"][0]["fields"][1]["source_page"] = 22
+    out = "\n".join(diff(old, new, False))
+    assert "~ field [0-0] Alert Pending: source_page None -> 22" in out
+    assert "1 changed" in out
+    assert "source_page" not in "\n".join(diff(old, old, False))
