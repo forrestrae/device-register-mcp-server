@@ -11,16 +11,44 @@ land on. tests/test_spec_refs.py checks the same file independently.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 SPEC_REFS_FILE = "spec_refs.json"
 
 
+SPAN_RE = re.compile(r"^(\d+)(?:-(\d+))?$")
+OFFSET_RE = re.compile(r"^(?:0x([0-9a-f]+)|([0-9a-f]+)h)$", re.IGNORECASE)
+
+
 def span(text: str) -> tuple[int, int]:
     """'119-0' -> (119, 0); '9' -> (9, 9)."""
     hi, _, lo = text.partition("-")
     return int(hi), int(lo or hi)
+
+
+def parse_span(text: Any) -> tuple[int, int]:
+    """span() for a text that may be malformed: a high-low range of bits, or one bit.
+
+    Raises ValueError for anything else, such as '31:0', '0-31' (low first), or a number."""
+    m = SPAN_RE.match(text) if isinstance(text, str) else None
+    if not m:
+        raise ValueError(f"{text!r} is not a bit range like '31-0' or '9'")
+    hi, lo = span(text)
+    if hi < lo:
+        raise ValueError(f"{text!r} runs low to high; write the high bit first")
+    return hi, lo
+
+
+def parse_offset(text: Any) -> int:
+    """A register offset as a number: '7Ah', '07Ah', and '0x7A' are all 0x7A.
+
+    Raises ValueError for anything else."""
+    m = OFFSET_RE.match(text.strip()) if isinstance(text, str) else None
+    if not m:
+        raise ValueError(f"{text!r} is not a hex offset like '7Ah' or '0x7A'")
+    return int(m.group(1) or m.group(2), 16)
 
 
 def bits_text(hi: int, lo: int) -> str:
@@ -44,23 +72,67 @@ class SpecLinks:
     """A device's spec_refs.json together with the specification data it names."""
 
     def __init__(self, refs: dict[str, Any], spec_manifest: dict[str, Any], spec_data: dict[str, Any]):
+        if not isinstance(refs.get("refs"), list) or not isinstance(refs.get("spec"), str):
+            raise ValueError(f"{SPEC_REFS_FILE}: needs a 'spec' name and a 'refs' list")
         self.refs: list[dict[str, Any]] = refs["refs"]
         self.server_name: str | None = spec_manifest.get("server_name")
         self.document_id: str = (spec_data.get("document") or {}).get("id") or refs["spec"]
         self.objects: dict[str, dict[str, Any]] = {o["table"]: o for o in spec_data["registers"]}
         for ref in self.refs:
-            for table in self.tables(ref):
-                if table not in self.objects:
-                    raise ValueError(f"{SPEC_REFS_FILE}: {ref['register']} names Table {table}, "
-                                     f"which {refs['spec']} does not serve")
+            self._validate(ref, refs["spec"])
+
+    def _validate(self, ref: Any, spec: str) -> None:
+        """Raise ValueError naming the ref when it cannot be used, so a bad file is
+        refused at load time and not when a tool call first reads it."""
+        if not isinstance(ref, dict):
+            raise ValueError(f"{SPEC_REFS_FILE}: a ref is {ref!r}, not an object")
+        label = f"{SPEC_REFS_FILE}: ref {ref.get('register')!r} bits {ref.get('bits')!r}"
+        for key in ("register", "bits", "table", "object_bits"):
+            if key not in ref:
+                raise ValueError(f"{label} has no '{key}'")
+        table = ref["table"]
+        if isinstance(table, str):
+            tables = [table]
+        elif isinstance(table, list) and table and all(isinstance(t, str) for t in table):
+            tables = table
+        else:
+            raise ValueError(f"{label}: 'table' must be a table number or a non-empty list of them, "
+                             f"not {table!r}")
+        try:
+            parse_offset(ref["register"])
+            hi, lo = parse_span(ref["bits"])
+            ohi, olo = parse_span(ref["object_bits"])
+        except ValueError as exc:
+            raise ValueError(f"{label}: {exc}") from None
+        if hi - lo != ohi - olo:
+            raise ValueError(f"{label}: register bits are {hi - lo + 1} wide but object_bits "
+                             f"{ref['object_bits']!r} are {ohi - olo + 1} wide")
+        for t in tables:
+            if t not in self.objects:
+                raise ValueError(f"{label} names Table {t}, which {spec} does not serve")
+            width = self.objects[t].get("width")
+            if not isinstance(width, int) or ohi >= width:
+                raise ValueError(f"{label}: object_bits {ref['object_bits']!r} lie outside "
+                                 f"Table {t}, which is {width} bits wide")
 
     @staticmethod
     def tables(ref: dict[str, Any]) -> list[str]:
         return [ref["table"]] if isinstance(ref["table"], str) else list(ref["table"])
 
+    @staticmethod
+    def is_candidates(ref: dict[str, Any]) -> bool:
+        """A list of tables names candidates: which one applies depends on the data, and
+        the ref's note says how to tell (it may also name something that is no table)."""
+        return not isinstance(ref["table"], str)
+
     def refs_for(self, offset: str) -> list[dict[str, Any]]:
-        """The refs on one register, high bits first."""
-        return sorted((r for r in self.refs if r["register"].upper() == offset.upper()),
+        """The refs on one register, high bits first. Offsets compare as numbers, so
+        '7Ah', '07Ah', and '0x7A' are the same register."""
+        try:
+            wanted = parse_offset(offset)
+        except ValueError:
+            return []
+        return sorted((r for r in self.refs if parse_offset(r["register"]) == wanted),
                       key=lambda r: -span(r["bits"])[0])
 
     # ---- naming ---------------------------------------------------------------
@@ -90,10 +162,9 @@ class SpecLinks:
             ohi, olo = span(ref["object_bits"])
             tables = self.tables(ref)
             whole = all((ohi, olo) == (self.objects[t]["width"] - 1, 0) for t in tables)
-            target = (" or ".join(self.object_name(t) for t in tables) if len(tables) > 1
-                      else self.object_name(tables[0]))
+            target = " or ".join(self.object_name(t) for t in tables)
             where = "" if whole else f", {bits_text(ohi, olo)}"
-            lead = "one of " if len(tables) > 1 else ""
+            lead = ("one of " if len(tables) > 1 else "possibly ") if self.is_candidates(ref) else ""
             lines.append((f"{bits_text(hi, lo)} = {lead}{target}{where}", ref.get("note") or ""))
         return lines
 
@@ -115,10 +186,10 @@ class SpecLinks:
             ohi, olo = span(ref["object_bits"])
             shi, slo = hi - rlo + olo, lo - rlo + olo
             tables = self.tables(ref)
-            if len(tables) > 1:
+            if self.is_candidates(ref):
                 if not reserved:
-                    out.append(f"one of Tables {', '.join(tables)}, "
-                               f"{self._whole_or_bits(tables[0], shi, slo)}")
+                    lead = f"one of Tables {', '.join(tables)}" if len(tables) > 1 else f"possibly Table {tables[0]}"
+                    out.append(f"{lead}, {self._whole_or_bits(tables[0], shi, slo)}")
                 continue
             table = tables[0]
             if reserved:

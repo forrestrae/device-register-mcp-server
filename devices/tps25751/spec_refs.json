@@ -38,7 +38,6 @@
       "table": [
         "6.40",
         "6.41",
-        "6.42",
         "6.43",
         "6.44",
         "6.53"
@@ -46,41 +45,32 @@
       "object_bits": "31-0",
       "partial_fits": [],
       "reserved_over_data": [],
-      "note": "VDO 4 holds a Product Type VDO; the ID Header's Product Type and the VDO Version select which table applies."
+      "note": "VDO 4 is the first Product Type VDO: the UFP VDO (Table 6.40, or 6.41 when its version bits 31-29 are 000b), the DFP VDO of a DFP-only product (6.43, or 6.44 when its version bits are 000b to 010b), or the legacy AMA VDO (6.53). The ID Header Product Type (UFP) and (DFP) fields say which (USB PD R3.3 V1.0, pages 158-168)."
     },
     {
       "register": "48h",
       "register_name": "Received SOP Identity Data Object",
       "bits": "167-136",
       "table": [
-        "6.40",
-        "6.41",
-        "6.42",
-        "6.43",
-        "6.44",
-        "6.53"
+        "6.42"
       ],
       "object_bits": "31-0",
       "partial_fits": [],
       "reserved_over_data": [],
-      "note": "VDO 5 holds a Product Type VDO; the ID Header's Product Type and the VDO Version select which table applies."
+      "note": "VDO 5 is the 32-bit Pad Object (all 0s, no table) of a DRD, between its UFP VDO and DFP VDO, or UFP VDO 2 (Table 6.42) after a version 1.0 UFP VDO 1 (Table 6.41, version bits 31-29 000b). USB PD R3.3 V1.0, page 158 and Figure 6.5 (page 159); page 165."
     },
     {
       "register": "48h",
       "register_name": "Received SOP Identity Data Object",
       "bits": "199-168",
       "table": [
-        "6.40",
-        "6.41",
-        "6.42",
         "6.43",
-        "6.44",
-        "6.53"
+        "6.44"
       ],
       "object_bits": "31-0",
       "partial_fits": [],
       "reserved_over_data": [],
-      "note": "VDO 6 holds a Product Type VDO; the ID Header's Product Type and the VDO Version select which table applies."
+      "note": "VDO 6 is the DFP VDO of a DRD (Table 6.43, or 6.44 when its version bits are 000b to 010b). The ID Header declares both a Product Type (UFP) and a Product Type (DFP) for a DRD, and the response lists the UFP VDO, the Pad Object, then the DFP VDO (USB PD R3.3 V1.0, page 158, Figure 6.5 on page 159)."
     },
     {
       "register": "77h",
