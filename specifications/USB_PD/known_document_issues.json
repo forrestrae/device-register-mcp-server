@@ -101,13 +101,16 @@
     {
       "id": "6.34-product-type-111b",
       "document": "USB_PD_R3.3_V1.0",
-      "page": 159,
+      "page": [
+        159,
+        160
+      ],
       "register": "6.34",
       "bits": "29-27",
       "check": "text",
       "severity": "S3-Minor",
       "summary": "Table 6.34 ID Header VDO: Product Type 111b reads \"Invalid, Shall Not be use\"",
-      "description": "Table 6.34, ID Header VDO, page 159, bits 29..27 Product Type (UFP/Cable Plug/VPD), SOP' list. The entry for 111b reads \"Invalid, Shall Not be use\", which should read \"Shall Not be used\". The other invalid entries of this field and of bits 25..23 read \"Invalid; receiver Should ignore this field\", so one field tells the sender not to use the code and the others tell the receiver to ignore it. Please also confirm which wording is intended.",
+      "description": "Table 6.34, ID Header VDO, page 159, bits 29..27 Product Type (UFP/Cable Plug/VPD), SOP' list. The entry for 111b reads \"Invalid, Shall Not be use\", which should read \"Shall Not be used\". It is also the only invalid entry in bits 29..27 that uses this wording. The other invalid entries of this field, in both the SOP and SOP' lists, read \"Invalid; receiver Should ignore this field\". On page 160, the invalid entries of bits 25..23 Product Type (DFP) read \"Invalid, Shall Not be used.\" Please confirm which wording is intended for the 111b entry.",
       "evidence": [
         {
           "page": 159,
@@ -116,6 +119,10 @@
         {
           "page": 159,
           "text": "101b - Invalid; receiver Should ignore this field"
+        },
+        {
+          "page": 160,
+          "text": "101b...111b - Invalid, Shall Not be used."
         }
       ],
       "status": "open"

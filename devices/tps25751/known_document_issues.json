@@ -163,13 +163,15 @@
       "document": "SLVUCR8B",
       "page": [
         46,
-        54
+        54,
+        57,
+        58
       ],
       "register": "77h",
       "check": "text",
       "severity": "S3-Minor",
-      "summary": "Tx Source Capabilities Extended refers to PD3 Configuration bit SourceCapExtMsg, which does not exist",
-      "description": "Section 3.2.31, Tx Source Capabilities Extended Data Block Register (Offset = 77h), page 54. The description refers to \"the PD3 configuration register (0x42) bit SourceCapExtMsg\". PD3 Configuration (42h), Table 3-26 on page 46, has no field by that name; the enabling bit is bit 8, \"Support Source Extended Message\". The other Tx registers use the 42h field name without spaces (for example SupportPPSStatus on page 56). Please change the reference to SupportSourceExtendedMessage.",
+      "summary": "Tx registers 77h, 7Bh, and 7Dh name PD3 Configuration (42h) bits that Table 3-26 does not define",
+      "description": "Several Tx register descriptions name a bit of the PD3 configuration register (0x42) with a name that is not a field name of PD3 Configuration (42h), Table 3-26 on page 46, with the spaces removed. 1) Section 3.2.31, Tx Source Capabilities Extended Data Block Register (Offset = 77h), page 54, uses \"SourceCapExtMsg\". The field is bit 8, \"Support Source Extended Message\", so the name would be SupportSourceExtendedMessage. 2) Section 3.2.34, Transmitted Battery Status Data Objects (BSDO) Register (Offset = 7Bh), page 57, uses \"SupportBatteryStatusMsg\". The field is bit 11, \"Support Battery Status Message\", so the name would be SupportBatteryStatusMessage. 3) Section 3.2.35, Tx Battery Capabilities Register (Offset = 7Dh), page 58, uses \"SupportBatteryCapMsg\". The field is bit 10, \"Support Battery Capabilities Message\", so the name would be SupportBatteryCapabilitiesMessage. Please change each reference to the Table 3-26 field name, or add the abbreviated names to Table 3-26.",
       "evidence": [
         {
           "page": 54,
@@ -178,6 +180,26 @@
         {
           "page": 46,
           "text": "Support Source Extended"
+        },
+        {
+          "page": 46,
+          "text": "Support Battery Status R/W"
+        },
+        {
+          "page": 46,
+          "text": "Support Battery R/W"
+        },
+        {
+          "page": 46,
+          "text": "Capabilities Message"
+        },
+        {
+          "page": 57,
+          "text": "SupportBatteryStatusMsg"
+        },
+        {
+          "page": 58,
+          "text": "SupportBatteryCapMsg"
         }
       ],
       "status": "open"
