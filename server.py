@@ -21,9 +21,11 @@ import logging
 import re
 import os
 import sys
+import threading
 import tomllib
+from functools import wraps
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List
 
 import jsonschema
 from mcp.server.mcpserver import MCPServer
@@ -92,6 +94,16 @@ def load_specification_config(manifest: Dict[str, Any], manifest_path: Path) -> 
     return dict(manifest)
 
 
+def manifest_path_from_env() -> Path:
+    """The manifest DEVICE_CONFIG names, resolved against server.py's folder, or the
+    TPS25751 manifest beside server.py when DEVICE_CONFIG is unset."""
+    env_path = os.environ.get("DEVICE_CONFIG")
+    if not env_path:
+        return _SERVER_DIR / "devices" / "tps25751" / "device.json"
+    path = Path(env_path)
+    return path if path.is_absolute() else _SERVER_DIR / path
+
+
 def load_device_config() -> tuple[Dict[str, Any], Path]:
     """Load device configuration from manifest file.
 
@@ -105,12 +117,8 @@ def load_device_config() -> tuple[Dict[str, Any], Path]:
     answer with the wrong document. Only the default manifest (DEVICE_CONFIG
     unset) falls back to DEFAULTS.
     """
-    # Resolve manifest path from env var or default beside server.py
-    env_path = os.environ.get("DEVICE_CONFIG")
-    if env_path:
-        manifest_path = Path(env_path)
-        if not manifest_path.is_absolute():
-            manifest_path = _SERVER_DIR / manifest_path
+    manifest_path = manifest_path_from_env()
+    if os.environ.get("DEVICE_CONFIG"):
         if not manifest_path.exists():
             raise ValueError(f"DEVICE_CONFIG names {manifest_path}, which does not exist.")
         try:
@@ -118,9 +126,6 @@ def load_device_config() -> tuple[Dict[str, Any], Path]:
                 json.load(f)
         except (json.JSONDecodeError, OSError) as e:
             raise ValueError(f"DEVICE_CONFIG names {manifest_path}, which cannot be read as JSON: {e}") from e
-    else:
-        # No DEVICE_CONFIG override: fall back to the TPS25751 device definition.
-        manifest_path = _SERVER_DIR / "devices" / "tps25751" / "device.json"
 
     config = dict(DEFAULTS)
     manifest_dir = _SERVER_DIR
@@ -206,17 +211,13 @@ mcp = MCPServer(SERVER_NAME, version=SERVER_VERSION)
 # Data loading helpers
 # ---------------------------------------------------------------------------
 
-def load_registers_from_json() -> Dict[str, Any]:
-    """Load register definitions from the configured registers JSON file."""
-    try:
-        with open(REGISTERS_PATH) as f:
-            data = json.load(f)
-    except FileNotFoundError:
-        logger.error(f"Register JSON file not found: {REGISTERS_PATH}")
-        return {"registers": []}
-    except json.JSONDecodeError as e:
-        logger.error(f"Failed to parse register JSON: {e}")
-        return {"registers": []}
+def read_registers_json() -> Dict[str, Any]:
+    """Read the configured registers JSON and check it against the schema (warn-only).
+
+    Raises OSError when the file cannot be read and ValueError when it is not JSON.
+    """
+    with open(REGISTERS_PATH) as f:
+        data = json.load(f)
 
     # Schema validation (warn-only, so a schema drift never takes the server down)
     if SCHEMA_PATH.exists():
@@ -236,6 +237,18 @@ def load_registers_from_json() -> Dict[str, Any]:
         logger.info(f"Schema file not found at {SCHEMA_PATH} — validation skipped.")
 
     return data
+
+
+def load_registers_from_json() -> Dict[str, Any]:
+    """Load register definitions from the configured registers JSON file, or no
+    registers when it is missing or not JSON (logged)."""
+    try:
+        return read_registers_json()
+    except FileNotFoundError:
+        logger.error(f"Register JSON file not found: {REGISTERS_PATH}")
+    except json.JSONDecodeError as e:
+        logger.error(f"Failed to parse register JSON: {e}")
+    return {"registers": []}
 
 
 def convert_hex_offset_to_address(offset: str) -> str:
@@ -458,21 +471,23 @@ def closest_fields(query: str, names: List[str], limit: int = 5, cutoff: float =
     return [i for _, i in scored[:limit]]
 
 
-# Load register data at startup
-_REGISTER_DATA = load_registers_from_json()
-REGISTERS = convert_registers_to_legacy_format(_REGISTER_DATA)
-if _REGISTER_DATA.get("registers") and not REGISTERS:
-    _entries = _REGISTER_DATA["registers"]
-    _hint = (' Add "kind": "specification" to the manifest.'
-             if not IS_SPECIFICATION and any("table" in e for e in _entries) else "")
-    raise SystemExit(f"Manifest kind '{KIND}' and the data in {REGISTERS_PATH} disagree: "
-                     f"none of its {len(_entries)} entries has the "
-                     f"'{'table' if IS_SPECIFICATION else 'offset'}' key a {KIND} entry needs.{_hint}")
-# Normalized alias -> REGISTERS key (specification data objects only; empty for devices).
-ALIASES: Dict[str, str] = build_alias_index(REGISTERS)
-# Literature number, revision and date the register data was transcribed from.
-DOCUMENT: Dict[str, Any] | None = _REGISTER_DATA.get("document")
+def kind_mismatch(data: Dict[str, Any], registers: Dict[str, Any]) -> str | None:
+    """Why data whose entries all lack the manifest kind's identity key cannot be served,
+    or None when the data and the manifest agree."""
+    if not data.get("registers") or registers:
+        return None
+    entries = data["registers"]
+    hint = (' Add "kind": "specification" to the manifest.'
+            if not IS_SPECIFICATION and any("table" in e for e in entries) else "")
+    return (f"Manifest kind '{KIND}' and the data in {REGISTERS_PATH} disagree: "
+            f"none of its {len(entries)} entries has the "
+            f"'{'table' if IS_SPECIFICATION else 'offset'}' key a {KIND} entry needs.{hint}")
 
+
+def build_table_index(registers: Dict[str, Any]) -> Dict[str, str]:
+    """Upper-cased table number -> REGISTERS key (specification data objects only)."""
+    return {info["table"].upper(): key for key, info in registers.items()
+            if IS_SPECIFICATION and info.get("table")}
 
 
 def load_spec_links() -> spec_refs.SpecLinks | None:
@@ -489,7 +504,127 @@ def load_spec_links() -> spec_refs.SpecLinks | None:
         return None
 
 
+# Load register data at startup
+_REGISTER_DATA = load_registers_from_json()
+REGISTERS = convert_registers_to_legacy_format(_REGISTER_DATA)
+if (_mismatch := kind_mismatch(_REGISTER_DATA, REGISTERS)):
+    raise SystemExit(_mismatch)
+# Normalized alias -> REGISTERS key (specification data objects only; empty for devices).
+ALIASES: Dict[str, str] = build_alias_index(REGISTERS)
+# Literature number, revision and date the register data was transcribed from.
+DOCUMENT: Dict[str, Any] | None = _REGISTER_DATA.get("document")
+# Upper-cased table number -> REGISTERS key (specification data objects only; empty for devices).
+TABLES: Dict[str, str] = build_table_index(REGISTERS)
 SPEC_LINKS = load_spec_links()
+
+
+# ---------------------------------------------------------------------------
+# Reloading: the server is a long-lived process, and the data JSON is regenerated
+# while it runs. Every tool and resource first checks the files the data came from
+# and rebuilds the data when one has changed, so a regenerated file is served on the
+# next request without a restart.
+# ---------------------------------------------------------------------------
+
+MANIFEST_PATH: Path = manifest_path_from_env()
+# Manifest keys read once at startup. A change to any of them needs a restart: the
+# server name and resource URIs are registered at import.
+STARTUP_MANIFEST_KEYS = ("kind", "server_name", "device_name", "uri_scheme", "class_prefix",
+                         "registers_file", "schema_file", "i2c_addresses", "i2c_protocol")
+
+
+def read_manifest_keys() -> Dict[str, Any] | None:
+    """The manifest's startup keys, or None when it cannot be read."""
+    try:
+        manifest = json.loads(MANIFEST_PATH.read_text())
+    except (OSError, ValueError):
+        return None
+    return {k: manifest.get(k) for k in STARTUP_MANIFEST_KEYS} if isinstance(manifest, dict) else None
+
+
+def watched_paths() -> List[Path]:
+    """The files the served data comes from: the manifest, the data JSON and its schema,
+    and for a device the spec_refs.json links and the specification files they read."""
+    paths = [MANIFEST_PATH, REGISTERS_PATH, SCHEMA_PATH]
+    if not IS_SPECIFICATION:
+        paths += spec_refs.source_paths(_MANIFEST_DIR, _SERVER_DIR)
+    return paths
+
+
+def fingerprint(paths: List[Path]) -> tuple:
+    """Modification time and size of each path, None for a path that does not exist."""
+    out = []
+    for path in paths:
+        try:
+            st = path.stat()
+            out.append((str(path), st.st_mtime_ns, st.st_size))
+        except OSError:
+            out.append((str(path), None))
+    return tuple(out)
+
+
+_MANIFEST_KEYS = read_manifest_keys()
+_WATCHED: List[Path] = watched_paths()
+_FINGERPRINT: tuple = fingerprint(_WATCHED)
+# Held by every tool and resource for its whole run, so a reload never swaps the data
+# while a request in another worker thread is reading it.
+_DATA_LOCK = threading.RLock()
+
+
+def reload_data() -> None:
+    """Rebuild the served data and the specification links from the files. When a file
+    cannot be read or does not fit the manifest, keep serving what was loaded earlier and
+    log a warning; the next change to any watched file tries again."""
+    global _REGISTER_DATA, REGISTERS, ALIASES, DOCUMENT, TABLES, SPEC_LINKS
+    keys = read_manifest_keys()
+    if keys is not None and keys != _MANIFEST_KEYS:
+        changed = [k for k in STARTUP_MANIFEST_KEYS if keys[k] != (_MANIFEST_KEYS or {}).get(k)]
+        logger.warning("Manifest %s changed %s; restart the server to apply it.",
+                       MANIFEST_PATH, ", ".join(changed))
+    # A half-written or broken file must not take the server down, so each part keeps
+    # what it had when its files cannot be loaded.
+    try:
+        data = read_registers_json()
+        registers = convert_registers_to_legacy_format(data)
+        if (mismatch := kind_mismatch(data, registers)):
+            raise ValueError(mismatch)
+    except Exception as exc:
+        logger.warning("Reload of %s failed, still serving the data loaded earlier: %s", REGISTERS_PATH, exc)
+    else:
+        _REGISTER_DATA, REGISTERS = data, registers
+        ALIASES, DOCUMENT, TABLES = build_alias_index(registers), data.get("document"), build_table_index(registers)
+        logger.info("Reloaded %d %s from %s", len(registers),
+                    "data objects" if IS_SPECIFICATION else "registers", REGISTERS_PATH)
+    if IS_SPECIFICATION:
+        return
+    try:
+        SPEC_LINKS = spec_refs.load(_MANIFEST_DIR, _SERVER_DIR)
+    except Exception as exc:
+        logger.warning("Reload of %s failed, still serving the links loaded earlier: %s",
+                       _MANIFEST_DIR / spec_refs.SPEC_REFS_FILE, exc)
+
+
+def refresh_data() -> None:
+    """Reload the data when a watched file has changed since the last check."""
+    global _WATCHED, _FINGERPRINT
+    current = fingerprint(_WATCHED)
+    if current == _FINGERPRINT:
+        return
+    reload_data()
+    # Watch what the files now name (spec_refs.json may point at another specification),
+    # and record the state even after a failed reload so it is retried on the next change,
+    # not on every request.
+    _WATCHED = watched_paths()
+    _FINGERPRINT = fingerprint(_WATCHED)
+
+
+def serving(handler: Callable[..., str]) -> Callable[..., str]:
+    """Run a tool or resource on current data: check the files, then answer, under one lock."""
+    @wraps(handler)
+    def wrapper(*args: Any, **kwargs: Any) -> str:
+        with _DATA_LOCK:
+            refresh_data()
+            return handler(*args, **kwargs)
+    return wrapper
 
 
 def spec_block(reg_info: Dict[str, Any], indexes: List[int] | None = None) -> str:
@@ -525,13 +660,6 @@ def table_query(query: str) -> str | None:
     """The table number a query names, upper-cased ('table a.1' -> 'A.1'), or None."""
     m = TABLE_QUERY_RE.match(query.strip())
     return m.group(2).upper() if m else None
-
-
-# Upper-cased table number -> REGISTERS key (specification data objects only; empty for devices).
-TABLES: Dict[str, str] = {
-    info["table"].upper(): key for key, info in REGISTERS.items()
-    if IS_SPECIFICATION and info.get("table")
-}
 
 
 def lookup_key(name: str) -> str | None:
@@ -622,6 +750,7 @@ def tool_description(name: str) -> str | None:
 # ---------------------------------------------------------------------------
 
 @mcp.resource(f"{URI_SCHEME}://registers")
+@serving
 def registers_index_resource() -> str:
     """Index of all registers: name, address, and first line of description."""
     source = format_source(DOCUMENT, None)
@@ -638,6 +767,7 @@ def registers_index_resource() -> str:
 
 
 @mcp.resource(f"{URI_SCHEME}://register/{{reg_name}}")
+@serving
 def register_resource(reg_name: str) -> str:
     """Device register documentation resource."""
     key = lookup_key(reg_name)
@@ -727,6 +857,7 @@ if not IS_SPECIFICATION:
 # ---------------------------------------------------------------------------
 
 @mcp.tool(description=tool_description("search_register"))
+@serving
 def search_register(query: str) -> str:
     """Search for device register information by name, address, or keyword.
 
@@ -774,6 +905,7 @@ def search_register(query: str) -> str:
 
 
 @mcp.tool(description=tool_description("explain_bitfield"))
+@serving
 def explain_bitfield(register: str, field: str) -> str:
     """Get detailed information about a specific bit field within a register.
 
@@ -842,6 +974,7 @@ def explain_bitfield(register: str, field: str) -> str:
 
 
 @mcp.tool(description=tool_description("list_registers"))
+@serving
 def list_registers() -> str:
     """List every register with its address, width, reset value and source page.
 
@@ -866,6 +999,7 @@ def list_registers() -> str:
 
 
 @mcp.tool(description=tool_description("get_register"))
+@serving
 def get_register(name: str) -> str:
     """Exact lookup of a register by name (case-insensitive).
 

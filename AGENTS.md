@@ -362,10 +362,36 @@ without its identity key (`offset` for a device, `table` for a specification) is
 and not served, and the server exits at startup when no entry can be served, naming a
 missing `"kind": "specification"` when that is the cause.
 
+### Reloading data without a restart
+
+A running server serves a regenerated data JSON on its next request. Every tool and
+resource first compares the modification time and size of the files the data comes
+from with the last check, and rebuilds the data when one has changed. The watched files
+are the manifest, the data JSON and its schema, and for a device the `spec_refs.json`
+links and the specification manifest and data JSON those links read. The check costs a
+few `stat` calls per request.
+
+- A file that cannot be read, such as a half-written JSON, or data whose entries lack
+  the manifest kind's identity key, leaves the earlier data in service and logs one
+  warning. The next change to a watched file tries again.
+- A broken `spec_refs.json` keeps the earlier links in the same way. A removed one
+  serves the device without links.
+- The manifest keys read at startup (`kind`, `server_name`, `device_name`, `uri_scheme`,
+  `class_prefix`, `registers_file`, `schema_file`, `i2c_addresses`, and `i2c_protocol`)
+  still need a restart, because the server name and resource URIs are registered at
+  import. A change to one logs a warning that names it. Other manifest keys, such as
+  `tables`, do not affect the server.
+- An edit to `server.py` or `tools/spec_refs.py` needs a restart.
+
+Each request holds one lock for its whole run, so a reload never replaces the data
+while another request reads it. `tests/test_reload.py` covers these cases.
+
 ### Key Functions
 
 - `load_device_config()`: Load manifest file and merge with defaults
 - `load_registers_from_json()`: Load JSON file with optional schema validation
+- `refresh_data()`: Reload the data when a watched file has changed; every tool and
+  resource calls it through the `serving` decorator
 - `convert_hex_offset_to_address()`: Convert "3h" to "0x03" format
 - `format_bit_field_description()`: Format fields with enumerated values
 - `convert_registers_to_legacy_format()`: Transform JSON to server format
@@ -562,8 +588,9 @@ editing it by hand, then review the diff before replacing the current file.
    ```
 
 5. Copy the candidate over `devices/tps25751/tps25751_registers_extracted.json`, run the
-   validator described in the next section, and restart the MCP server, which loads the
-   JSON at startup. No code changes are needed in `server.py`.
+   validator described in the next section. A running MCP server serves the new JSON on
+   its next request (see Reloading data without a restart). No code changes are needed
+   in `server.py`.
 
 Register names come straight from the document, so a renamed register changes its
 `get_register` key. The TPS25751 revision B manual renamed several registers, for

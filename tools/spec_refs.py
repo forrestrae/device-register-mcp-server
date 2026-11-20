@@ -268,6 +268,21 @@ class SpecLinks:
         return out
 
 
+def source_paths(device_dir: Path, server_dir: Path) -> list[Path]:
+    """The files load() reads, as far as they can be named: spec_refs.json, then the
+    specification's manifest and its data file. The list stops at a file that cannot be
+    read, because that file names the next one."""
+    path = device_dir / SPEC_REFS_FILE
+    paths = [path]
+    try:
+        spec_manifest = server_dir / "specifications" / json.loads(path.read_text())["spec"] / "specification.json"
+        paths.append(spec_manifest)
+        paths.append(spec_manifest.parent / json.loads(spec_manifest.read_text())["registers_file"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return paths
+
+
 def load(device_dir: Path, server_dir: Path) -> SpecLinks | None:
     """The device's links, or None when its folder has no spec_refs.json.
 
