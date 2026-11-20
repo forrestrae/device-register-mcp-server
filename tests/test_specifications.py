@@ -30,14 +30,26 @@ USB_PD = ROOT / "specifications" / "USB_PD" / "specification.json"
 if not USB_PD.exists():
     pytest.skip("no specifications/USB_PD/specification.json", allow_module_level=True)
 
-# table: (field rows, width in bits); the trial table in docs/plans/plan-usb-pd-spec.md, Approach 2.
+# table: (field rows, width in bits), in the manifest's order. Sixteen come from the trial table
+# in docs/plans/plan-usb-pd-spec.md, Approach 2; the APDO tables 6.13 to 6.17 and Table 6.32 were
+# added when the extractor learned to read headers whose words are centred in their cells.
 USB_PD_TABLES = {
-    "6.24": (6, 32), "6.29": (5, 32), "6.30": (5, 32), "6.34": (8, 32),
+    "6.13": (9, 32), "6.14": (8, 32), "6.15": (6, 32), "6.16": (7, 32), "6.17": (6, 32),
+    "6.24": (6, 32), "6.29": (5, 32), "6.30": (5, 32), "6.32": (3, 32), "6.34": (8, 32),
     "6.38": (1, 32), "6.39": (2, 32), "6.40": (15, 32), "6.41": (10, 32),
     "6.42": (6, 32), "6.43": (13, 32), "6.44": (8, 32), "6.53": (8, 32),
     "6.59": (17, 200), "6.64": (5, 72), "6.67": (3, 32), "6.70": (18, 192),
 }
 USB_PD_ALIASES = ["BSDO", "SIDO1", "SIDO2", "SCEDB", "BCDB", "PPSSDB", "SKEDB"]
+# Every table with an alias; the rest, the APDO tables and Table 6.32 among them, have none.
+USB_PD_TABLE_ALIASES = {"6.24": ["BSDO"], "6.29": ["SIDO1"], "6.30": ["SIDO2"], "6.59": ["SCEDB"],
+                        "6.64": ["BCDB"], "6.67": ["PPSSDB"], "6.70": ["SKEDB"]}
+# The tables whose header words are centred in their cells, by the name the server serves.
+USB_PD_CENTRED = {
+    "6.13": "SPR Programmable Power Supply Source APDO", "6.14": "SPR Programmable Power Supply Sink APDO",
+    "6.15": "SPR Adjustable Voltage Supply Source APDO", "6.16": "EPR Adjustable Voltage Supply Source APDO",
+    "6.17": "EPR Adjustable Voltage Supply Sink APDO", "6.32": "Unstructured VDM Header",
+}
 
 
 @pytest.fixture(scope="module")
@@ -58,6 +70,40 @@ def test_row_counts_and_widths(usb_pd):
     _, data = usb_pd
     found = {r["table"]: (len(r["fields"]), r["width"]) for r in data["registers"]}
     assert found == USB_PD_TABLES
+
+
+def test_aliases_by_table(usb_pd):
+    _, data = usb_pd
+    assert {r["table"]: r["aliases"] for r in data["registers"] if r.get("aliases")} == USB_PD_TABLE_ALIASES
+
+
+def test_centred_header_tables_are_served_whole(usb_pd):
+    """Each of the six is 32 bits, tiled by its fields with no gap or overlap, on its own page."""
+    _, data = usb_pd
+    by_table = {r["table"]: r for r in data["registers"]}
+    assert {t: by_table[t]["name"] for t in USB_PD_CENTRED} == USB_PD_CENTRED
+    assert {t: by_table[t]["source_page"] for t in USB_PD_CENTRED} == {
+        "6.13": 136, "6.14": 137, "6.15": 138, "6.16": 139, "6.17": 140, "6.32": 156}
+    for table in USB_PD_CENTRED:
+        covered = sorted(b for f in by_table[table]["fields"]
+                         for b in range(int(f["bit_field"].split("-")[1]), int(f["bit_field"].split("-")[0]) + 1))
+        assert covered == list(range(32)), table
+        assert all(isinstance(f["static"], bool) and f["name"] for f in by_table[table]["fields"]), table
+
+
+def test_centred_header_tables_resolve_through_the_server():
+    probe = ("import json, server; print(json.dumps({"
+             "'names': {t: server.get_register(n) for t, n in %r.items()}, "
+             "'numbers': {t: server.search_register(t) for t in %r}, "
+             "'field': server.explain_bitfield('EPR Adjustable Voltage Supply Sink APDO', 'Minimum Voltage')}))"
+             % (USB_PD_CENTRED, list(USB_PD_CENTRED)))
+    found = _usb_pd(probe)
+    for table, name in USB_PD_CENTRED.items():
+        assert f"(Table {table})" in found["names"][table] and "not found" not in found["names"][table].lower()
+        assert f"Table {table}, page" in found["names"][table]
+        assert found["numbers"][table].count("(Table ") == 1 and f"(Table {table})" in found["numbers"][table]
+    assert "Minimum Voltage (bits 16:8) [static: no]" in found["field"]
+    assert "150..480" in found["field"]
 
 
 def test_byte_fields_agree_with_bit_fields(usb_pd):

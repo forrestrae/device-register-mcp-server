@@ -119,8 +119,11 @@ Never invent a bit position, value, or table. The parser reads them from the PDF
    (`Bit(s)` or `Byte(s)`, then a name column, then `Static`, then `Description`). A
    table without a Static column, or with a row whose first cell is not a fixed range
    (such as a variable-length `N...4` row), is reported as a problem and
-   `extract_registers.py` exits 1; tables whose header words are centred over
-   left-aligned rows (the PDO tables 6.13 to 6.17, and 6.32) are not extracted. On a new revision, extract to a candidate
+   `extract_registers.py` exits 1. Column positions come from the shaded rectangle
+   behind each header cell, so a header whose words are centred over left-aligned rows
+   (the USB PD APDO tables 6.13 to 6.17, and 6.32) is read like any other; a page that
+   draws no header rectangles falls back to the header words, which is right only for
+   left-aligned headers. On a new revision, extract to a candidate
    file and review it with `tools/diff_registers.py <current>.json <candidate>.json`
    before replacing the current file.
 5. Validate. Follow the Shared onboarding steps section of `AGENTS.md`: schema and

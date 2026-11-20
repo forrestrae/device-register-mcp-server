@@ -27,9 +27,9 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from document_issues import feedback_config, feedback_problems, feedback_rules, matches, problems  # noqa: E402
 from usbif_tables import (  # noqa: E402
-    CellLine, Line, _rows, abbreviates, header_columns, join_lines, looks_like_header, paragraphs,
-    parse_cell, parse_description, parse_range, parse_tables, parse_value, split_title, title_page_info,
-    to_data)
+    CELL_PADDING, CellLine, Line, _rows, abbreviates, header_cells, header_columns, join_lines,
+    looks_like_header, page_lines, paragraphs, parse_cell, parse_description, parse_range, parse_tables,
+    parse_value, split_title, title_page_info, to_data)
 from validate_registers import Report, check_structure, compare_objects  # noqa: E402
 
 SPEC_FIXTURE = ROOT / "tests" / "fixtures" / "spec_example" / "specification.json"
@@ -351,6 +351,115 @@ def test_header_edges_come_from_the_first_word_of_each_column():
     cols = header_columns(_line(1, 100, (56, "Bit(s)"), (128, "Field"), (149, "Name"), (272, "Static"),
                                 (308, "Description")))
     assert cols.edges == (56, 128, 272, 308)
+
+
+# ---- column edges from the header cells -----------------------------------------------
+#
+# A header whose words are centred in their cells, over rows whose text is left-aligned
+# (the Static column's word is left-aligned). The cells are the shaded rectangles the page
+# draws behind the header row; a column's text starts CELL_PADDING right of its cell's edge.
+
+CENTRED_HEADER = ((64, "Bit(s)"), (156, "Field"), (240, "Static"), (448, "Description"))
+CENTRED_CELLS = [(54, 93.5), (94, 237.5), (238, 381.5), (382, 558)]
+
+
+def _header(words, cells=()):
+    line = _line(1, 100, *words)
+    line.cells = list(cells)
+    return line
+
+
+def _centred_table(cells):
+    """A titled table under CENTRED_HEADER: the range is centred in its cell, the rest left-aligned."""
+    return [
+        _line(1, 80, (54, "Table"), (88, "9.2."), (118, "Widget"), (150, "Object")),
+        _header(CENTRED_HEADER, cells),
+        _line(1, 113, (62, "31...30"), (96, "Widget"), (128, "Type"), (240, "Yes"), (384, "11b"), (400, "-"),
+              (405, "Large")),
+        _line(1, 131, (384, "Other"), (410, "values"), (440, "are"), (455, "unused.")),
+        _line(1, 150, (69, "29"), (96, "Reserved"), (240, "No"), (384, "Ignored.")),
+        _line(1, 170, (54, "Body"), (80, "text"), (100, "under"), (130, "the"), (150, "table.")),
+    ]
+
+
+def test_header_edges_come_from_the_header_cells():
+    cols = header_columns(_header(CENTRED_HEADER, CENTRED_CELLS))
+    assert cols.unit == "bit"
+    assert cols.edges == tuple(left + CELL_PADDING for left, _ in CENTRED_CELLS) == (56, 96, 240, 384)
+
+
+def test_left_aligned_header_words_give_the_same_edges_with_or_without_cells():
+    cells = [(54, 125.5), (126, 269.5), (270, 305.5), (306, 558)]
+    words = header_columns(_header(HEADER))
+    assert header_columns(_header(HEADER, cells)).edges == words.edges == (56, 128, 272, 308)
+
+
+@pytest.mark.parametrize("cells", [
+    [],                                                   # the page draws no rectangles
+    CENTRED_CELLS[:3],                                    # Description sits in no cell
+    [(54, 237.5), (238, 381.5), (382, 558)],              # Bit(s) and Field share a cell
+    [(54, 93.5), (94, 237.5), (238, 381.5), (500, 558)],  # a cell that does not hold its word
+])
+def test_header_edges_fall_back_to_the_words_without_four_cells(cells):
+    assert header_columns(_header(CENTRED_HEADER, cells)).edges == (64, 156, 240, 448)
+
+
+def test_a_centred_header_extracts_through_its_cells():
+    objects, found = parse_tables(_centred_table(CENTRED_CELLS), {"9.2"})
+    assert not found
+    (obj,) = objects
+    assert [(f["bit_field"], f["name"], f["static"]) for f in obj["fields"]] == [
+        ("31-30", "Widget Type", True), ("29-29", "Reserved", False)]
+    assert obj["fields"][0]["values"] == {"11b": "Large"}
+    assert obj["fields"][0]["description"] == "Other values are unused."
+    assert obj["fields"][1]["description"] == "Ignored."
+
+
+def test_a_centred_header_without_cells_is_a_problem_not_a_misread_table():
+    """The header words alone put the name in the first column, so no row has a range."""
+    objects, found = parse_tables(_centred_table([]), {"9.2"})
+    assert not objects
+    assert found[0] == ("Table 9.2: first-column cell '31...30 Widget Type' on page 1 is not a bit range, "
+                        "so its row was not extracted")
+    assert found[-1] == "Table 9.2: no rows found"
+
+
+def _rect(x0, x1, top, bottom, fill=True):
+    return {"x0": x0, "x1": x1, "top": top, "bottom": bottom, "fill": fill}
+
+
+def test_header_cells_are_the_filled_rectangles_that_hold_the_row():
+    line = Line(1, 120.5, [{"x0": 64, "x1": 90, "top": 120.5, "bottom": 128.5, "text": "Bit(s)"}])
+    rects = [
+        _rect(238, 381.5, 116.6, 130.2), _rect(54, 93.5, 116.6, 130.2), _rect(94, 237.5, 116.6, 130.2),
+        _rect(382, 558, 116.6, 130.2),
+        _rect(384, 417, 128.4, 128.6),               # a link's underline: too thin to hold the word
+        _rect(54, 558, 116.6, 130.2, fill=False),    # an outline, not shading
+        _rect(54, 93.5, 300, 313.6),                 # another table's header, lower on the page
+    ]
+    assert header_cells(rects, line) == [(54, 93.5), (94, 237.5), (238, 381.5), (382, 558)]
+    assert header_cells([], line) == []
+
+
+class _Page:
+    """Stands in for a pdfplumber page: words and rectangles."""
+
+    def __init__(self, words, rects):
+        self._words, self.rects = words, rects
+
+    def extract_words(self):
+        return self._words
+
+
+def test_page_lines_attach_cells_to_header_rows_only():
+    def words(top, *items):
+        return [{"x0": x, "x1": x + 5 * len(t), "top": top, "bottom": top + 8, "text": t} for x, t in items]
+    page = _Page(words(120.5, *CENTRED_HEADER) + words(134, (62, "31...30"), (96, "Type"), (240, "Yes")),
+                 [_rect(left, right, 116.6, 130.2) for left, right in CENTRED_CELLS]
+                 + [_rect(54, 558, 130.4, 146)])  # shading behind the row is not a header cell
+    header, row = page_lines(page, 7)
+    assert header.cells == CENTRED_CELLS and row.cells == []
+    assert header_columns(header).edges == (56, 96, 240, 384)
 
 
 def test_looks_like_header_is_any_layout_that_opens_with_a_unit_and_ends_in_description():
@@ -797,7 +906,10 @@ USB_PD_PDF = Path(os.environ.get("USB_PD_PDF") or
 
 # (table, rows, width in bits, source page, aliases), from the plan's trial table.
 USB_PD_TABLES = [
+    ("6.13", 9, 32, 136, []), ("6.14", 8, 32, 137, []), ("6.15", 6, 32, 138, []),
+    ("6.16", 7, 32, 139, []), ("6.17", 6, 32, 140, []),
     ("6.24", 6, 32, 146, ["BSDO"]), ("6.29", 5, 32, 154, ["SIDO1"]), ("6.30", 5, 32, 154, ["SIDO2"]),
+    ("6.32", 3, 32, 156, []),
     ("6.34", 8, 32, 159, []), ("6.38", 1, 32, 162, []), ("6.39", 2, 32, 162, []),
     ("6.40", 15, 32, 163, []), ("6.41", 10, 32, 165, []), ("6.42", 6, 32, 166, []),
     ("6.43", 13, 32, 166, []), ("6.44", 8, 32, 168, []), ("6.53", 8, 32, 179, []),
@@ -810,7 +922,7 @@ needs_pdf = pytest.mark.skipif(not USB_PD_PDF.is_file(), reason="needs the USB P
 
 @pytest.fixture(scope="module")
 def usb_pd(tmp_path_factory):
-    """(manifest path, extraction) for the 16 in-scope tables of the real specification."""
+    """(manifest path, extraction) for the in-scope tables of the real specification."""
     pytest.importorskip("pdfplumber", reason="needs the tools group")
     from extract_registers import extract_for
     folder = tmp_path_factory.mktemp("usb_pd")
@@ -964,7 +1076,7 @@ def test_usb_pd_structure(usb_pd):
 def test_usb_pd_validate_cli(usb_pd):
     """validate_registers.py --pdf on a usbif manifest compares through the USB-IF parser."""
     manifest, _ = usb_pd
-    result = _run("tools/validate_registers.py", str(manifest), "--pdf", str(USB_PD_PDF), "--pages", "140-210")
+    result = _run("tools/validate_registers.py", str(manifest), "--pdf", str(USB_PD_PDF), "--pages", "130-210")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "vs USB_PD_R3.3_V1.0 (2026-10-16)" in result.stdout
     assert "0 error(s)" in result.stdout
@@ -1004,7 +1116,7 @@ def test_usb_pd_field_pages(usb_pd):
 def test_usb_pd_hyphen_joins(usb_pd):
     _, ref = usb_pd
     joins = ref["hyphen_joins"]
-    assert len(joins) == 19
+    assert len(joins) == 30
     assert {"table": "6.38", "bits": "31-0", "page": 162, "split": "ven-|dor.", "word": "vendor"} in joins
     assert {j["word"] for j in joins} >= {"EPR_Source_Capabilities", "rounded-up", "milliseconds"}
 
@@ -1025,20 +1137,124 @@ def test_usb_pd_extract_cli(usb_pd, tmp_path):
     out = tmp_path / "out.json"
     result = _run("tools/extract_registers.py", str(USB_PD_PDF), "--manifest", str(manifest), "-o", str(out))
     assert result.returncode == 0, result.stderr
-    assert "19 line-wrap hyphen(s) dropped" in result.stderr
+    assert "30 line-wrap hyphen(s) dropped" in result.stderr
     assert "hyphen join: Table 6.38 [31-0] p.162: ven-|dor. -> vendor" in result.stderr
     data = json.loads(out.read_text())
     assert set(data) == {"document", "registers"}
     assert all("page" not in f for o in data["registers"] for f in o["fields"])
 
 
+# ---- tables whose header words are centred in their cells (needs the USB PD PDF) ---------
+#
+# Tables 6.13 to 6.17 centre Bit(s), Field, and Description over rows whose text is
+# left-aligned; Table 6.32 centres Bit(s) and Description. Their columns come from the
+# header cells' rectangles.
+
+CENTRED_TABLES = ["6.13", "6.14", "6.15", "6.16", "6.17", "6.32"]
+
+
+def _bits_names_static(ref, table):
+    return [(f["bit_field"], f["name"], f["static"]) for f in _obj(ref, table)["fields"]]
+
+
+def _tiles(ref, table):
+    covered = sorted(b for f in _obj(ref, table)["fields"]
+                     for b in range(int(f["bit_field"].split("-")[1]), int(f["bit_field"].split("-")[0]) + 1))
+    return covered == list(range(_obj(ref, table)["width"]))
+
+
+@needs_pdf
+def test_usb_pd_centred_headers_extract_without_problems(usb_pd):
+    _, ref = usb_pd
+    assert not [p for p in ref["problems"] if any(p.startswith(f"Table {t}:") for t in CENTRED_TABLES)]
+    assert not set(CENTRED_TABLES) & set(ref["missing"] + ref["unreadable"])
+    assert all(_tiles(ref, t) for t in CENTRED_TABLES)
+    assert all("subfields" not in f and "values_by_context" not in f
+               for t in CENTRED_TABLES for f in _obj(ref, t)["fields"])
+
+
+@needs_pdf
+def test_usb_pd_centred_apdo_rows(usb_pd):
+    _, ref = usb_pd
+    assert _bits_names_static(ref, "6.13") == [
+        ("31-30", "PDO Type", True), ("29-28", "APDO Type", True), ("27-27", "PPS Power Limited", False),
+        ("26-25", "Reserved", True), ("24-17", "Maximum Voltage", False), ("16-16", "Reserved", True),
+        ("15-8", "Minimum Voltage", False), ("7-7", "Reserved", False), ("6-0", "Maximum Current", False)]
+    assert _bits_names_static(ref, "6.14") == [
+        ("31-30", "PDO Type", True), ("29-28", "APDO Type", True), ("27-25", "Reserved", True),
+        ("24-17", "Maximum Voltage", False), ("16-16", "Reserved", True), ("15-8", "Minimum Voltage", False),
+        ("7-7", "Reserved", True), ("6-0", "Maximum Current", False)]
+    assert _bits_names_static(ref, "6.15") == [
+        ("31-30", "PDO Type", True), ("29-28", "APDO Type", True), ("27-26", "Peak Current", False),
+        ("25-20", "Reserved", True), ("19-10", "Maximum Current 15V", False),
+        ("9-0", "Maximum Current 20V", False)]
+    assert _bits_names_static(ref, "6.16") == [
+        ("31-30", "PDO Type", True), ("29-28", "APDO Type", True), ("27-26", "Peak Current", False),
+        ("25-17", "Maximum Voltage", False), ("16-16", "Reserved", True), ("15-8", "Minimum Voltage", False),
+        ("7-0", "PDP", False)]
+    # The Sink table prints 16...8 for Minimum Voltage, a 9-bit field with no Reserved bit 16.
+    assert _bits_names_static(ref, "6.17") == [
+        ("31-30", "PDO Type", True), ("29-28", "APDO Type", True), ("27-26", "Reserved", True),
+        ("25-17", "Maximum Voltage", False), ("16-8", "Minimum Voltage", False), ("7-0", "Maximum Power", False)]
+
+
+@needs_pdf
+def test_usb_pd_centred_apdo_values(usb_pd):
+    _, ref = usb_pd
+    apdo_type = {t: _usb_pd_field(ref, t, "29-28")["values"] for t in CENTRED_TABLES[:5]}
+    assert apdo_type == {"6.13": {"00b": "PPS"}, "6.14": {"00b": "PPS"}, "6.15": {"10b": "SPR AVS"},
+                         "6.16": {"01b": "EPR AVS"}, "6.17": {"01b": "EPR AVS"}}
+    assert all(list(_usb_pd_field(ref, t, "31-30")["values"]) == ["11b"] for t in CENTRED_TABLES[:5])
+    # Decimal value keys and ranges, as the tables print them.
+    assert list(_usb_pd_field(ref, "6.13", "24-17")["values"]) == ["110", "160", "210"]
+    assert list(_usb_pd_field(ref, "6.13", "15-8")["values"]) == ["33", "50"]
+    assert list(_usb_pd_field(ref, "6.13", "6-0")["values"]) == ["0..100"]
+    assert list(_usb_pd_field(ref, "6.14", "24-17")["values"]) == ["50..210"]
+    assert list(_usb_pd_field(ref, "6.15", "19-10")["values"]) == ["0..500"]
+    assert list(_usb_pd_field(ref, "6.16", "25-17")["values"]) == ["280", "360", "480"]
+    assert list(_usb_pd_field(ref, "6.16", "15-8")["values"]) == ["150"]
+    assert list(_usb_pd_field(ref, "6.17", "16-8")["values"]) == ["150..480"]
+    assert list(_usb_pd_field(ref, "6.17", "7-0")["values"]) == ["0..240"]
+    assert "values" not in _usb_pd_field(ref, "6.15", "27-26")
+
+
+@needs_pdf
+def test_usb_pd_unstructured_vdm_header(usb_pd):
+    _, ref = usb_pd
+    assert _obj(ref, "6.32")["name"] == "Unstructured VDM Header"
+    assert _bits_names_static(ref, "6.32") == [
+        ("31-16", "Vendor ID (VID)", True), ("15-15", "VDM Type", True),
+        ("14-0", "Available for Vendor Use", False)]
+    # "0 = Unstructured VDM" is written with an equals sign, so it stays in the description.
+    vdm_type = _usb_pd_field(ref, "6.32", "15-15")
+    assert "values" not in vdm_type and vdm_type["description"].startswith("0 = Unstructured VDM")
+    assert vdm_type["description"].endswith("an Unstructured VDM.")  # "Un-" + "structured" joined
+
+
+@needs_pdf
+def test_usb_pd_header_cells_place_the_columns_where_the_rows_are(usb_pd):
+    """On page 136 the header words sit up to 66 pt right of where the rows' text starts."""
+    import pdfplumber
+    with pdfplumber.open(USB_PD_PDF) as pdf:
+        lines = page_lines(pdf.pages[135], 136)
+    at = next(i for i, line in enumerate(lines) if looks_like_header(line))
+    header, row = lines[at], lines[at + 1]
+    assert len(header.cells) == 4
+    edges = header_columns(header).edges
+    name, static, description = (next(w for w in row.words if w["text"] == t) for t in ("PDO", "Yes", "11b"))
+    assert [round(w["x0"] - e, 1) for w, e in zip((name, static, description), edges[1:])] == [0, 0, 0]
+    header.cells = []
+    words = header_columns(header).edges
+    assert words[1] - edges[1] > 60 and words[3] - edges[3] > 60 and abs(words[2] - edges[2]) < 0.1
+
+
 # ---- tables outside the committed scope (needs the USB PD PDF) ---------------------------
 #
-# Real tables that exercise the parser on layouts the 16 in-scope tables do not use. They are
+# Real tables that exercise the parser on layouts the in-scope tables do not use. They are
 # not in the committed manifest or data; a temp manifest names them. Chapter 6 sits on pages
 # 130-210, which keeps each extraction to about a second.
 
-OTHER_TABLES = ["6.10", "6.20", "6.32", "6.55", "6.66"]
+OTHER_TABLES = ["6.10", "6.20", "6.55", "6.66"]
 OTHER_PAGES = (130, 210)
 
 
@@ -1108,15 +1324,6 @@ def test_header_with_field_in_place_of_field_name_is_read(other_tables):
         ("31-30", "PDO Type", True), ("29-22", "Device Flags", False), ("21-20", "Peak Current", False),
         ("19-10", "Voltage", False), ("9-0", "Maximum/Operational Current", False)]
     assert obj["fields"][0]["values"]["00b"].startswith("Fixed")
-
-
-@needs_pdf
-def test_header_with_centered_text_is_reported_not_misread(other_tables):
-    """Table 6.32 centres its header words, so the columns the first words give are wrong. The
-    rows come out garbled, and the Static check says so; it must not pass as extracted."""
-    _, ref = other_tables
-    problems = _other_problems(ref, "6.32")
-    assert problems and all("Static column reads" in p for p in problems)
 
 
 @needs_pdf

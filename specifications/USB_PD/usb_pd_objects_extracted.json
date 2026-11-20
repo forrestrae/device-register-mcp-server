@@ -8,6 +8,339 @@
   },
   "registers": [
     {
+      "name": "SPR Programmable Power Supply Source APDO",
+      "table": "6.13",
+      "width": 32,
+      "source_page": 136,
+      "fields": [
+        {
+          "bit_field": "31-30",
+          "name": "PDO Type",
+          "static": true,
+          "description": "Other values are used to describe other PDOs.",
+          "values": {
+            "11b": "Augmented Power Data Object (APDO)"
+          }
+        },
+        {
+          "bit_field": "29-28",
+          "name": "APDO Type",
+          "static": true,
+          "description": "Other values are used to describe other APDOs.",
+          "values": {
+            "00b": "PPS"
+          }
+        },
+        {
+          "bit_field": "27-27",
+          "name": "PPS Power Limited",
+          "static": false,
+          "description": "When set to 1, the Source May supply power that exceeds the Source's rated PDP, within its Optional operating area."
+        },
+        {
+          "bit_field": "26-25",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "24-17",
+          "name": "Maximum Voltage",
+          "static": false,
+          "description": "Maximum voltage supported, in 100mV increments All other values are Invalid; receiver Should consider this Power Data Object as Invalid. See Table 4.2.",
+          "values": {
+            "110": "Allowed voltage value (11V).",
+            "160": "Allowed voltage value (16V).",
+            "210": "Allowed voltage value (21V)."
+          }
+        },
+        {
+          "bit_field": "16-16",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "15-8",
+          "name": "Minimum Voltage",
+          "static": false,
+          "description": "Minimum voltage supported, in 100mV increments. All other values are Invalid; receiver Should consider this Power Data Object as Invalid.",
+          "values": {
+            "33": "Deprecated voltage value (3.3V).",
+            "50": "Required voltage value (5V)."
+          }
+        },
+        {
+          "bit_field": "7-7",
+          "name": "Reserved",
+          "static": false,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "6-0",
+          "name": "Maximum Current",
+          "static": false,
+          "description": "Maximum amount of current supported in this voltage range, in 50mA units. All other values are Invalid; receiver Should consider this Power Data Object as Invalid.",
+          "values": {
+            "0..100": "Allowed current values (0 - 5A)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "SPR Programmable Power Supply Sink APDO",
+      "table": "6.14",
+      "width": 32,
+      "source_page": 137,
+      "fields": [
+        {
+          "bit_field": "31-30",
+          "name": "PDO Type",
+          "static": true,
+          "description": "Other values are used to describe other PDOs.",
+          "values": {
+            "11b": "Augmented Power Data Object (APDO)"
+          }
+        },
+        {
+          "bit_field": "29-28",
+          "name": "APDO Type",
+          "static": true,
+          "description": "Other values are used to describe other APDOs.",
+          "values": {
+            "00b": "PPS"
+          }
+        },
+        {
+          "bit_field": "27-25",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "24-17",
+          "name": "Maximum Voltage",
+          "static": false,
+          "description": "Maximum voltage supported, in 100mV increments. All other values are Invalid; receiver Should consider this Power Data Object as Invalid.",
+          "values": {
+            "50..210": "Allowed voltage values (5 - 21V)."
+          }
+        },
+        {
+          "bit_field": "16-16",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "15-8",
+          "name": "Minimum Voltage",
+          "static": false,
+          "description": "Minimum voltage supported, in 100mV increments. All other values are Invalid; receiver Should consider this Power Data Object as Invalid.",
+          "values": {
+            "50..210": "Range of voltage values that May be requested (5 - 21V)."
+          }
+        },
+        {
+          "bit_field": "7-7",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "6-0",
+          "name": "Maximum Current",
+          "static": false,
+          "description": "Maximum amount of current that May be requested in this voltage range, in 50mA units. All other values are Invalid; receiver Should consider this Power Data Object as Invalid.",
+          "values": {
+            "0..100": "Allowed current values (0 - 5A)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "SPR Adjustable Voltage Supply Source APDO",
+      "table": "6.15",
+      "width": 32,
+      "source_page": 138,
+      "fields": [
+        {
+          "bit_field": "31-30",
+          "name": "PDO Type",
+          "static": true,
+          "description": "Other values are used to describe other PDOs.",
+          "values": {
+            "11b": "Augmented Power Data Object (APDO)"
+          }
+        },
+        {
+          "bit_field": "29-28",
+          "name": "APDO Type",
+          "static": true,
+          "description": "Other values are used to describe other APDOs.",
+          "values": {
+            "10b": "SPR AVS"
+          }
+        },
+        {
+          "bit_field": "27-26",
+          "name": "Peak Current",
+          "static": false,
+          "description": "When transmitted by Source: See Section 6.4.1.3.13."
+        },
+        {
+          "bit_field": "25-20",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "19-10",
+          "name": "Maximum Current 15V",
+          "static": false,
+          "description": "Maximum current supported when operating from 9-15V, in 10mA increments. All other values are Invalid; receiver Should consider this Power Data Object as Invalid. It Shall be equal to the \"Maximum Current\" field in the 15V Fixed PDO.",
+          "values": {
+            "0..500": "Allowed current values (0 - 5A)."
+          }
+        },
+        {
+          "bit_field": "9-0",
+          "name": "Maximum Current 20V",
+          "static": false,
+          "description": "Maximum current supported when operating from 15 - 20V, in 10mA increments. All other values are Invalid; receiver Should consider this Power Data Object as Invalid. Shall be 0 if the maximum voltage supported is 15V. It Shall be equal to the \"Maximum Current\" field in the 20V Fixed PDO.",
+          "values": {
+            "0..500": "Allowed current values (0 - 5A)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "EPR Adjustable Voltage Supply Source APDO",
+      "table": "6.16",
+      "width": 32,
+      "source_page": 139,
+      "fields": [
+        {
+          "bit_field": "31-30",
+          "name": "PDO Type",
+          "static": true,
+          "description": "Other values are used to describe other PDOs.",
+          "values": {
+            "11b": "Augmented Power Data Object (APDO)"
+          }
+        },
+        {
+          "bit_field": "29-28",
+          "name": "APDO Type",
+          "static": true,
+          "description": "Other values are used to describe other APDOs.",
+          "values": {
+            "01b": "EPR AVS"
+          }
+        },
+        {
+          "bit_field": "27-26",
+          "name": "Peak Current",
+          "static": false,
+          "description": "See Section 6.4.1.3.13."
+        },
+        {
+          "bit_field": "25-17",
+          "name": "Maximum Voltage",
+          "static": false,
+          "description": "Maximum voltage supported, in 100mV increments. All other values are Invalid; receiver Should consider this Power Data Object as Invalid. See Table 4.4.",
+          "values": {
+            "280": "Allowed voltage values (28V).",
+            "360": "Allowed voltage values (36V).",
+            "480": "Allowed voltage values (48V)."
+          }
+        },
+        {
+          "bit_field": "16-16",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "15-8",
+          "name": "Minimum Voltage",
+          "static": false,
+          "description": "Minimum voltage supported, in 100mV increments. All other values are Invalid; receiver Should consider this Power Data Object as Invalid.",
+          "values": {
+            "150": "Allowed voltage value (15V)."
+          }
+        },
+        {
+          "bit_field": "7-0",
+          "name": "PDP",
+          "static": false,
+          "description": "Port Present PDP, in 1W increments. All other values are Invalid; receiver Should consider this Power Data Object as Invalid. See Section 3.2.5.3 and Figure 3.3 for more information regarding how PDP in the AVS APDO relates to maximum available current.",
+          "values": {
+            "0..240": "Allowed power values (0 - 240W)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "EPR Adjustable Voltage Supply Sink APDO",
+      "table": "6.17",
+      "width": 32,
+      "source_page": 140,
+      "fields": [
+        {
+          "bit_field": "31-30",
+          "name": "PDO Type",
+          "static": true,
+          "description": "Other values are used to describe other PDOs.",
+          "values": {
+            "11b": "Augmented Power Data Object (APDO)"
+          }
+        },
+        {
+          "bit_field": "29-28",
+          "name": "APDO Type",
+          "static": true,
+          "description": "Other values are used to describe other APDOs.",
+          "values": {
+            "01b": "EPR AVS"
+          }
+        },
+        {
+          "bit_field": "27-26",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "25-17",
+          "name": "Maximum Voltage",
+          "static": false,
+          "description": "Maximum voltage supported, in 100mV increments. All other values are Invalid; receiver Should consider this Power Data Object as Invalid.",
+          "values": {
+            "150..480": "Allowed voltage values (15 - 48V)."
+          }
+        },
+        {
+          "bit_field": "16-8",
+          "name": "Minimum Voltage",
+          "static": false,
+          "description": "Minimum voltage supported, in 100mV increments. All other values are Invalid; receiver Should consider this Power Data Object as Invalid.",
+          "values": {
+            "150..480": "Allowed voltage values (15 - 48V)."
+          }
+        },
+        {
+          "bit_field": "7-0",
+          "name": "Maximum Power",
+          "static": false,
+          "description": "Maximum power consumed, in 1W increments. All other values are Invalid; receiver Should consider this Power Data Object as Invalid. Shall be ≤ EPR Sink Maximum PDP field value in Table 6.70",
+          "values": {
+            "0..240": "Allowed power values (0 - 240W)."
+          }
+        }
+      ]
+    },
+    {
       "name": "Battery Status Data Object",
       "table": "6.24",
       "width": 32,
@@ -162,6 +495,32 @@
           "name": "Port Guaranteed PDP",
           "static": true,
           "description": "Minimum power the Port is guaranteed to always be able to provide in 0.5W steps."
+        }
+      ]
+    },
+    {
+      "name": "Unstructured VDM Header",
+      "table": "6.32",
+      "width": 32,
+      "source_page": 156,
+      "fields": [
+        {
+          "bit_field": "31-16",
+          "name": "Vendor ID (VID)",
+          "static": true,
+          "description": "Unique 16-bit unsigned integer. Assigned by the USB-IF to the Vendor. The Vendor ID (VID) field Shall contain the 16-bit Vendor ID value assigned to the vendor by the USB-IF (VID). No other value Shall be present in this field."
+        },
+        {
+          "bit_field": "15-15",
+          "name": "VDM Type",
+          "static": true,
+          "description": "0 = Unstructured VDM The VDM Type field Shall be set to zero indicating that this is an Unstructured VDM."
+        },
+        {
+          "bit_field": "14-0",
+          "name": "Available for Vendor Use",
+          "static": false,
+          "description": "Content of this field is defined by the vendor."
         }
       ]
     },

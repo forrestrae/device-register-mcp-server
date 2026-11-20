@@ -29,9 +29,15 @@ bits 19..10, since the specification writes bit numbers as B<n> ("bits B14...0")
 The table rules are not reliable in the text layer, so words are assigned to
 columns by their x position against the header row, and rows start where the
 first column holds a bit or byte range. That keeps a field name that wraps
-onto a second line in its own column. Vertical spacing separates paragraphs
-inside a description cell: lines of one paragraph sit about 9.6 pt apart,
-paragraphs and list items about 17.6 pt.
+onto a second line in its own column. Each header cell is drawn as a shaded
+rectangle, and a column's text starts 2 pt right of its cell's left edge, so
+the columns come from those rectangles. The header words give the same
+positions in most tables, but some centre the words in their cells (the APDO
+tables 6.13 to 6.17, and Table 6.32), where the words say nothing about where
+the rows' text starts; the words are used only when the page draws no
+rectangles. Vertical spacing separates paragraphs inside a description cell:
+lines of one paragraph sit about 9.6 pt apart, paragraphs and list items about
+17.6 pt.
 
 A description cell becomes:
   values             lines "<key> - <meaning>", keys in the specification's
@@ -78,8 +84,10 @@ LINE_TOLERANCE = 3.0
 # A larger gap between two lines of a cell starts a new paragraph.
 PARAGRAPH_GAP = 13.0
 # A word belongs to a column when it starts no more than this left of the
-# column's header word.
+# column's edge, which is where the column's left-aligned text starts.
 COLUMN_SLACK = 3.0
+# Left-aligned text starts this far right of the left edge of its cell's shading.
+CELL_PADDING = 2.0
 
 PREFIX_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 TITLE_RE = re.compile(rf"Table\s+({TABLE_NUMBER})\.\s+(\S.*)")
@@ -292,6 +300,10 @@ class Line:
     page: int
     top: float
     words: list[dict[str, Any]]
+    # For a header row: the (left, right) x of each header cell the page draws
+    # as a shaded rectangle, left to right. Empty for any other line, and for a
+    # header row with no rectangles behind it.
+    cells: list[tuple[float, float]] = field(default_factory=list)
 
     @property
     def text(self) -> str:
@@ -302,8 +314,23 @@ class Line:
         return self.words[0]["x0"]
 
 
+def header_cells(rects: list[dict[str, Any]], line: Line) -> list[tuple[float, float]]:
+    """The (left, right) x of the filled rectangles behind a line, left to right.
+
+    FOP shades each header cell with one filled rectangle that spans the row's
+    height. A rectangle counts when it is filled and holds the line's first
+    word top to bottom, which leaves out the thin rectangles that underline
+    links.
+    """
+    word = line.words[0]
+    top, bottom = word["top"], word.get("bottom", word["top"])
+    return sorted((r["x0"], r["x1"]) for r in rects
+                  if r.get("fill") and r["top"] <= top and r["bottom"] >= bottom)
+
+
 def page_lines(page: Any, pno: int) -> list[Line]:
-    """The page's text lines, top to bottom, without the running header and footer."""
+    """The page's text lines, top to bottom, without the running header and footer.
+    A header row carries the header cells the page draws behind it (see header_cells)."""
     lines: list[Line] = []
     for w in sorted(page.extract_words(), key=lambda w: (w["top"], w["x0"])):
         if lines and w["top"] - lines[-1].top <= LINE_TOLERANCE:
@@ -312,13 +339,20 @@ def page_lines(page: Any, pno: int) -> list[Line]:
             lines.append(Line(pno, w["top"], [w]))
     for line in lines:
         line.words.sort(key=lambda w: w["x0"])
-    return [line for line in lines if HEADER_BOTTOM <= line.top < FOOTER_TOP]
+    lines = [line for line in lines if HEADER_BOTTOM <= line.top < FOOTER_TOP]
+    headers = [line for line in lines if looks_like_header(line)]
+    if headers:
+        rects = page.rects
+        for line in headers:
+            line.cells = header_cells(rects, line)
+    return lines
 
 
 @dataclass
 class Columns:
     unit: str  # "bit" or "byte"
-    edges: tuple[float, float, float, float]  # left x of Bit(s)/Byte(s), Field Name, Static, Description
+    # Where left-aligned text starts in Bit(s)/Byte(s), Field Name, Static, Description.
+    edges: tuple[float, float, float, float]
 
     def split(self, line: Line) -> list[str]:
         """The line's text in each of the four columns."""
@@ -345,10 +379,15 @@ def header_columns(line: Line) -> Columns | None:
 
     The first word is Bit(s) or Byte(s), the last is Description, and the word
     before it is Static or Static?. The words between the first and the Static
-    column are the name column's header (Field Name, Field, Parameter). Each
-    column starts at its first word. None for any other row, including a header
-    row with no Static column ('Bit(s) Field Description'), whose rows would
-    have no static value to record.
+    column are the name column's header (Field Name, Field, Parameter). None
+    for any other row, including a header row with no Static column ('Bit(s)
+    Field Description'), whose rows would have no static value to record.
+
+    Each column starts CELL_PADDING right of the left edge of its header cell
+    (line.cells), which holds whether the header word is left-aligned or
+    centred in the cell. When the line has no cells, or the four columns'
+    first words do not sit in four different cells, each column starts at its
+    first word, which is right only for left-aligned header words.
     """
     if not looks_like_header(line):
         return None
@@ -356,7 +395,19 @@ def header_columns(line: Line) -> Columns | None:
     if len(words) < 4 or words[-2] not in STATIC_HEADERS:
         return None
     x = [w["x0"] for w in line.words]
-    return Columns(UNIT_HEADERS[words[0]], (x[0], x[1], x[-2], x[-1]))
+    starts = (x[0], x[1], x[-2], x[-1])
+    return Columns(UNIT_HEADERS[words[0]], _cell_edges(line.cells, starts) or starts)
+
+
+def _cell_edges(cells: list[tuple[float, float]],
+                starts: tuple[float, float, float, float]) -> tuple[float, float, float, float] | None:
+    """Column edges from the header cells that hold the columns' first words (at
+    the x in starts), or None when the words do not sit in four different cells."""
+    held = [next((c for c in cells if c[0] <= x < c[1]), None) for x in starts]
+    if None in held or len(set(held)) != 4:
+        return None
+    left = [c[0] + CELL_PADDING for c in held]
+    return (left[0], left[1], left[2], left[3])
 
 
 # ---- description cells ------------------------------------------------------------

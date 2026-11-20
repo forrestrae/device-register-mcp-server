@@ -29,14 +29,18 @@ One specification is defined, exposed as one MCP server that runs the same `serv
 
 | MCP server | Specification | Tool prefix | Used for |
 |---|---|---|---|
-| `usb-pd-docs` | USB PD R3.3 V1.0 (USB-IF, 2026-10-16) | `mcp__usb-pd-docs__*` | The data objects that TPS25751 registers 48h, 77h, 78h, 7Ah, 7Bh, 7Dh, and 7Eh carry |
+| `usb-pd-docs` | USB PD R3.3 V1.0 (USB-IF, 2026-10-16) | `mcp__usb-pd-docs__*` | The data objects that TPS25751 registers 48h, 77h, 78h, 7Ah, 7Bh, 7Dh, and 7Eh carry, the Augmented PDOs, and the Unstructured VDM Header |
 
 The TPS25751 manual says "as defined by the USB PD specification" for most of those
 registers. Use `usb-pd-docs` for the bit layout and values of the object inside the
-register, and `tps25751-docs` for the register itself. The 16 objects are ID Header,
-Cert Stat, Product, UFP and DFP VDOs (current and legacy), AMA VDO (Legacy), Battery
-Status, Battery Capability, Source_Info 1 and 2, PPS Status, and the Source and Sink
-Capabilities Extended Data Blocks. R3.3 V1.0 incorporates all 35 ECNs against R3.2 V1.2
+register, and `tps25751-docs` for the register itself. Sixteen of the 22 objects are
+the ones those registers carry: ID Header, Cert Stat, Product, UFP and DFP VDOs (current
+and legacy), AMA VDO (Legacy), Battery Status, Battery Capability, Source_Info 1 and 2,
+PPS Status, and the Source and Sink Capabilities Extended Data Blocks. The other six are
+the five Augmented PDOs (Tables 6.13 to 6.17: SPR PPS Source and Sink, SPR AVS Source,
+and EPR AVS Source and Sink) and the Unstructured VDM Header (Table 6.32). No
+`spec_refs.json` entry links a TPS25751 register to those six yet, so look them up by
+name or table number. R3.3 V1.0 incorporates all 35 ECNs against R3.2 V1.2
 (its revision history, Table A.1), so the data is the published R3.3 and no ECN is
 applied separately.
 
@@ -252,7 +256,7 @@ never inherits the TPS25751 defaults:
 | `registers_file`, `schema_file` | The data JSON and its schema, relative to the manifest |
 | `document_format` | `"usbif"` selects the USB-IF table parser; absent means TI's template |
 | `document_prefix` | Names the document in its id: `USB_PD` and "Release 3.3, Version 1.0" give `USB_PD_R3.3_V1.0` |
-| `tables` | The in-scope table numbers; extraction reads only these, each must appear once. The parser recognises a table's header row by role: the first word is `Bit(s)` or `Byte(s)`, a `Static` column sits before `Description`, and a name column (`Field Name`, `Field`, or `Parameter`) sits between. A table without a Static column, or with a row whose first cell is not a fixed range (a variable-length `N...4` row), is reported as a problem and `extract_registers.py` exits 1. A Bit(s) cell written `B19...10` is read as bits 19-10. Tables whose header words are centred over left-aligned rows (the PDO tables 6.13 to 6.17, and 6.32) are reported as problems and not extracted |
+| `tables` | The in-scope table numbers; extraction reads only these, each must appear once. The parser recognises a table's header row by role: the first word is `Bit(s)` or `Byte(s)`, a `Static` column sits before `Description`, and a name column (`Field Name`, `Field`, or `Parameter`) sits between. A table without a Static column, or with a row whose first cell is not a fixed range (a variable-length `N...4` row), is reported as a problem and `extract_registers.py` exits 1. A Bit(s) cell written `B19...10` is read as bits 19-10. Column positions come from the shaded rectangle the page draws behind each header cell: a column's text starts 2 pt right of its cell's left edge. That reads a header whose words are centred over left-aligned rows (the APDO tables 6.13 to 6.17, and 6.32) like any other. When a page draws no header rectangles, the positions come from the header words, which is right only for left-aligned headers |
 | `description`, `document_url`, `feedback` | Optional, as for a device |
 
 `class_prefix`, `i2c_addresses`, and `i2c_protocol` do not apply. The `/add-register-specification`
@@ -812,9 +816,10 @@ and `"bq25798-docs"` in `enabledMcpjsonServers`.
 ### USB PD data objects (`usb-pd-docs`)
 
 The data objects of the USB Power Delivery specification, R3.3 V1.0: the Discover
-Identity VDOs, Source_Info, battery status and capability, PPS status, and the Source
-and Sink Capabilities Extended Data Blocks. Used by `lib/TPS25751`, whose registers 48h,
-77h, 78h, 7Ah, 7Bh, 7Dh, and 7Eh carry these objects. It pairs with `tps25751-docs`:
+Identity VDOs, Source_Info, battery status and capability, PPS status, the Source
+and Sink Capabilities Extended Data Blocks, the Augmented PDOs (Tables 6.13 to 6.17), and
+the Unstructured VDM Header. Used by `lib/TPS25751`, whose registers 48h, 77h, 78h, 7Ah,
+7Bh, 7Dh, and 7Eh carry the first sixteen of these objects. It pairs with `tps25751-docs`:
 that server's output names the object and bits a register carries (from
 `devices/tps25751/spec_refs.json`), and this one gives the object's fields and values.
 

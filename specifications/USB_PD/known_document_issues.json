@@ -319,6 +319,35 @@
           "text": "Update Revsion"
         }
       ]
+    },
+    {
+      "id": "6.13-reserved-bit7-static",
+      "document": "USB_PD_R3.3_V1.0",
+      "page": [
+        136,
+        137
+      ],
+      "register": "6.13",
+      "bits": "7-7",
+      "check": "text",
+      "severity": "S3-Minor",
+      "summary": "Table 6.13 SPR PPS Source APDO: Reserved bit 7 is marked Static No; every other Reserved row is Yes",
+      "description": "Table 6.13, SPR Programmable Power Supply Source APDO, page 136. The Reserved row for bit 7 has Static \"No\". The other two Reserved rows of the same table (bits 26...25 and bit 16) have Static \"Yes\", and so does the Reserved row for bit 7 of the matching Sink table, Table 6.14 on page 137. Of the 66 Reserved rows in the Chapter 6 field tables that have a Static column, this is the only one marked \"No\". Please confirm whether bit 7 of Table 6.13 should read Static \"Yes\".",
+      "status": "open",
+      "evidence": [
+        {
+          "page": 136,
+          "text": "7 Reserved No Reserved, receiver Shall ignore this field."
+        },
+        {
+          "page": 136,
+          "text": "16 Reserved Yes Reserved, receiver Shall ignore this field."
+        },
+        {
+          "page": 137,
+          "text": "7 Reserved Yes Reserved, receiver Shall ignore this field."
+        }
+      ]
     }
   ]
 }

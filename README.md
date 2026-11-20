@@ -31,7 +31,7 @@ beside the devices, with the same four tools.
 
 | MCP server | Specification | Objects | Tool prefix | Used for |
 |---|---|---|---|---|
-| `usb-pd-docs` | USB PD R3.3 V1.0 (USB-IF, 2026-10-16) | 16 | `mcp__usb-pd-docs__*` | The data objects TPS25751 registers 48h, 77h, 78h, 7Ah, 7Bh, 7Dh, and 7Eh carry |
+| `usb-pd-docs` | USB PD R3.3 V1.0 (USB-IF, 2026-10-16) | 22 | `mcp__usb-pd-docs__*` | The data objects TPS25751 registers 48h, 77h, 78h, 7Ah, 7Bh, 7Dh, and 7Eh carry, the Augmented PDOs (Tables 6.13 to 6.17), and the Unstructured VDM Header (Table 6.32) |
 
 Look an object up by name, alias, or table number: `get_register("SCEDB")`,
 `search_register("6.59")`. A query that is the table number of a served object matches
