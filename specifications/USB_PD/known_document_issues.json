@@ -348,6 +348,142 @@
           "text": "7 Reserved Yes Reserved, receiver Shall ignore this field."
         }
       ]
+    },
+    {
+      "id": "6.19-6.22-capability-missmatch",
+      "document": "USB_PD_R3.3_V1.0",
+      "page": [
+        142,
+        143,
+        144
+      ],
+      "register": "6.19",
+      "bits": "26-26",
+      "check": "text",
+      "severity": "S3-Minor",
+      "summary": "Tables 6.19 to 6.22: bit 26 is named \"Capability Missmatch\"; Section 6.4.2.1.6 spells it \"Capability Mismatch\"",
+      "description": "Tables 6.19 Fixed and Variable RDO and 6.20 Battery RDO (page 142), and Tables 6.21 Programmable Power Supply RDO and 6.22 Adjustable Voltage Supply RDO (page 143), name bit 26 \"Capability Missmatch\". Each row refers to Section 6.4.2.1.6, whose heading on page 144 and its text spell the field \"Capability Mismatch\". Please correct the field name in the four tables to \"Capability Mismatch\".",
+      "status": "open",
+      "evidence": [
+        {
+          "page": 142,
+          "text": "26 Capability Missmatch No See Section 6.4.2.1.6 ."
+        },
+        {
+          "page": 143,
+          "text": "26 Capability Missmatch No See Section 6.4.2.1.6 ."
+        },
+        {
+          "page": 144,
+          "text": "6.4.2.1.6. Capability Mismatch"
+        }
+      ]
+    },
+    {
+      "id": "6.19-6.22-usb-communications-cable",
+      "document": "USB_PD_R3.3_V1.0",
+      "page": [
+        142,
+        143,
+        144
+      ],
+      "register": "6.19",
+      "bits": "25-25",
+      "check": "text",
+      "severity": "S3-Minor",
+      "summary": "Tables 6.19 to 6.22: bit 25 is named \"USB Communications Cable\"; Section 6.4.2.1.7 names it \"USB Communications Capable\"",
+      "description": "Tables 6.19 Fixed and Variable RDO and 6.20 Battery RDO (page 142), and Tables 6.21 Programmable Power Supply RDO and 6.22 Adjustable Voltage Supply RDO (page 143), name bit 25 \"USB Communications Cable\". Each row refers to Section 6.4.2.1.7, whose heading on page 144 and its text name the flag \"USB Communications Capable\", the same name the Fixed PDOs use for bit 26 (Tables 6.8 and 6.9, pages 132 and 133). The flag describes the Sink, not a cable. Please correct the field name in the four tables to \"USB Communications Capable\".",
+      "status": "open",
+      "evidence": [
+        {
+          "page": 142,
+          "text": "25 USB Communications Cable Yes See Section 6.4.2.1.7 ."
+        },
+        {
+          "page": 143,
+          "text": "25 USB Communications Cable Yes See Section 6.4.2.1.7 ."
+        },
+        {
+          "page": 144,
+          "text": "6.4.2.1.7. USB Communications Capable"
+        }
+      ]
+    },
+    {
+      "id": "6.21-output-voltage-stray-periods",
+      "document": "USB_PD_R3.3_V1.0",
+      "page": 143,
+      "register": "6.21",
+      "bits": "20-9",
+      "check": "text",
+      "severity": "S3-Minor",
+      "summary": "Table 6.21 PPS RDO Output Voltage reads \"the Minimum. Voltage field\" and \"the Maximum. Voltage field\"",
+      "description": "Table 6.21, Programmable Power Supply RDO, bits 20...9 Output Voltage, page 143. The second paragraph reads \"Voltage Shall be greater than or equal to the Minimum. Voltage field and less than or equal to the Maximum. Voltage field in the selected APDO.\" The periods after Minimum and Maximum break the field names Minimum Voltage and Maximum Voltage. The same sentence in Table 6.22 on the same page has no periods. Please remove the two periods.",
+      "status": "open",
+      "evidence": [
+        {
+          "page": 143,
+          "text": "Voltage Shall be greater than or equal to the Minimum. Volt-"
+        },
+        {
+          "page": 143,
+          "text": "age field and less than or equal to the Maximum. Voltage"
+        },
+        {
+          "page": 143,
+          "text": "Voltage Shall be greater than or equal to the Minimum Volt-"
+        }
+      ]
+    },
+    {
+      "id": "6.9-pr-swap-spacing",
+      "document": "USB_PD_R3.3_V1.0",
+      "page": [
+        132,
+        133
+      ],
+      "register": "6.9",
+      "bits": "29-29",
+      "check": "text",
+      "severity": "S3-Minor",
+      "summary": "Table 6.9 Fixed 5V Sink PDO Dual-Role Power writes \"PR_ Swap process\" with a space",
+      "description": "Table 6.9, Fixed 5V Sink PDO Format, bit 29 Dual-Role Power, page 133. Both value lines read \"via the PR_ Swap process\", with a space after the underscore, so the message name PR_Swap is split and is not linked. The matching field of Table 6.8, Fixed 5V Source PDO Format, on page 132, reads \"via the PR_Swap Message process\". Please change Table 6.9 to \"PR_Swap Message process\".",
+      "status": "open",
+      "evidence": [
+        {
+          "page": 133,
+          "text": "29 Dual-Role Power Yes 0b - Port cannot change Power Role via the PR_ Swap process."
+        },
+        {
+          "page": 133,
+          "text": "1b - Port may change Power Role via the PR_ Swap process."
+        },
+        {
+          "page": 132,
+          "text": "1b - Port may change Power Role via the PR_Swap Message process"
+        }
+      ]
+    },
+    {
+      "id": "6.20-bit-range-b-prefix",
+      "document": "USB_PD_R3.3_V1.0",
+      "page": 142,
+      "register": "6.20",
+      "check": "text",
+      "severity": "S3-Minor",
+      "summary": "Table 6.20 Battery RDO writes the last two bit ranges as \"B19...10\" and \"B9...0\"",
+      "description": "Table 6.20, Battery RDO, page 142. The Bit(s) column of the Operating Power and Maximum Operating Power rows reads \"B19...10\" and \"B9...0\". Every other row of the table, and the same rows of Table 6.19 on the same page, write the range without a letter (\"19...10\", \"9...0\"). Please remove the leading B.",
+      "status": "open",
+      "evidence": [
+        {
+          "page": 142,
+          "text": "B19...10 Operating Power No Operating Power, in 250mW units Indicates the highest pow-"
+        },
+        {
+          "page": 142,
+          "text": "B9...0 Maximum Operating Power No Deprecated, transmitter Shall set this field equal to \"Oper-"
+        }
+      ]
     }
   ]
 }

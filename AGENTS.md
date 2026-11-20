@@ -29,18 +29,26 @@ One specification is defined, exposed as one MCP server that runs the same `serv
 
 | MCP server | Specification | Tool prefix | Used for |
 |---|---|---|---|
-| `usb-pd-docs` | USB PD R3.3 V1.0 (USB-IF, 2026-10-16) | `mcp__usb-pd-docs__*` | The data objects that TPS25751 registers 48h, 77h, 78h, 7Ah, 7Bh, 7Dh, and 7Eh carry, the Augmented PDOs, and the Unstructured VDM Header |
+| `usb-pd-docs` | USB PD R3.3 V1.0 (USB-IF, 2026-10-16) | `mcp__usb-pd-docs__*` | The data objects that TPS25751 registers 48h, 77h, 78h, 7Ah, 7Bh, 7Dh, and 7Eh carry, the Fixed, Battery, Variable, and Augmented PDOs, the Request Data Objects, and the Unstructured VDM Header |
 
 The TPS25751 manual says "as defined by the USB PD specification" for most of those
 registers. Use `usb-pd-docs` for the bit layout and values of the object inside the
-register, and `tps25751-docs` for the register itself. Sixteen of the 22 objects are
+register, and `tps25751-docs` for the register itself. Sixteen of the 31 objects are
 the ones those registers carry: ID Header, Cert Stat, Product, UFP and DFP VDOs (current
 and legacy), AMA VDO (Legacy), Battery Status, Battery Capability, Source_Info 1 and 2,
-PPS Status, and the Source and Sink Capabilities Extended Data Blocks. The other six are
-the five Augmented PDOs (Tables 6.13 to 6.17: SPR PPS Source and Sink, SPR AVS Source,
-and EPR AVS Source and Sink) and the Unstructured VDM Header (Table 6.32). No
-`spec_refs.json` entry links a TPS25751 register to those six yet, so look them up by
-name or table number. R3.3 V1.0 incorporates all 35 ECNs against R3.2 V1.2
+PPS Status, and the Source and Sink Capabilities Extended Data Blocks. The other fifteen
+are the Power and Request Data Objects and the Unstructured VDM Header:
+
+- The Fixed, Battery, and Variable PDOs (Tables 6.8 to 6.12: Fixed 5V Source, Fixed 5V
+  Sink, Fixed above 5V, Battery, and Variable).
+- The five Augmented PDOs (Tables 6.13 to 6.17: SPR PPS Source and Sink, SPR AVS Source,
+  and EPR AVS Source and Sink).
+- The four RDOs (Tables 6.19 to 6.22: Fixed and Variable, Battery, Programmable Power
+  Supply, and Adjustable Voltage Supply).
+- The Unstructured VDM Header (Table 6.32).
+
+No `spec_refs.json` entry links a TPS25751 register to those fifteen yet, so look them up
+by name or table number. R3.3 V1.0 incorporates all 35 ECNs against R3.2 V1.2
 (its revision history, Table A.1), so the data is the published R3.3 and no ECN is
 applied separately.
 
@@ -817,7 +825,8 @@ and `"bq25798-docs"` in `enabledMcpjsonServers`.
 
 The data objects of the USB Power Delivery specification, R3.3 V1.0: the Discover
 Identity VDOs, Source_Info, battery status and capability, PPS status, the Source
-and Sink Capabilities Extended Data Blocks, the Augmented PDOs (Tables 6.13 to 6.17), and
+and Sink Capabilities Extended Data Blocks, the Fixed, Battery, and Variable PDOs (Tables
+6.8 to 6.12), the Augmented PDOs (Tables 6.13 to 6.17), the RDOs (Tables 6.19 to 6.22), and
 the Unstructured VDM Header. Used by `lib/TPS25751`, whose registers 48h, 77h, 78h, 7Ah,
 7Bh, 7Dh, and 7Eh carry the first sixteen of these objects. It pairs with `tps25751-docs`:
 that server's output names the object and bits a register carries (from

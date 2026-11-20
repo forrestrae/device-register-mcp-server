@@ -32,9 +32,12 @@ if not USB_PD.exists():
 
 # table: (field rows, width in bits), in the manifest's order. Sixteen come from the trial table
 # in docs/plans/plan-usb-pd-spec.md, Approach 2; the APDO tables 6.13 to 6.17 and Table 6.32 were
-# added when the extractor learned to read headers whose words are centred in their cells.
+# added when the extractor learned to read headers whose words are centred in their cells; the
+# Fixed, Battery, and Variable PDOs (6.8 to 6.12) and the RDOs (6.19 to 6.22) came after.
 USB_PD_TABLES = {
+    "6.8": (12, 32), "6.9": (10, 32), "6.10": (5, 32), "6.11": (4, 32), "6.12": (4, 32),
     "6.13": (9, 32), "6.14": (8, 32), "6.15": (6, 32), "6.16": (7, 32), "6.17": (6, 32),
+    "6.19": (10, 32), "6.20": (10, 32), "6.21": (11, 32), "6.22": (11, 32),
     "6.24": (6, 32), "6.29": (5, 32), "6.30": (5, 32), "6.32": (3, 32), "6.34": (8, 32),
     "6.38": (1, 32), "6.39": (2, 32), "6.40": (15, 32), "6.41": (10, 32),
     "6.42": (6, 32), "6.43": (13, 32), "6.44": (8, 32), "6.53": (8, 32),
@@ -49,6 +52,15 @@ USB_PD_CENTRED = {
     "6.13": "SPR Programmable Power Supply Source APDO", "6.14": "SPR Programmable Power Supply Sink APDO",
     "6.15": "SPR Adjustable Voltage Supply Source APDO", "6.16": "EPR Adjustable Voltage Supply Source APDO",
     "6.17": "EPR Adjustable Voltage Supply Sink APDO", "6.32": "Unstructured VDM Header",
+}
+
+# The Fixed, Battery, and Variable PDOs and the four RDOs, by the name the server serves, with
+# their source pages.
+USB_PD_PDOS_RDOS = {
+    "6.8": ("Fixed 5V Source PDO Format", 132), "6.9": ("Fixed 5V Sink PDO Format", 133),
+    "6.10": ("Fixed PDO (>5V)", 134), "6.11": ("Battery PDO", 134), "6.12": ("Variable PDO", 135),
+    "6.19": ("Fixed and Variable RDO", 142), "6.20": ("Battery RDO", 142),
+    "6.21": ("Programmable Power Supply RDO", 143), "6.22": ("Adjustable Voltage Supply RDO", 143),
 }
 
 
@@ -104,6 +116,33 @@ def test_centred_header_tables_resolve_through_the_server():
         assert found["numbers"][table].count("(Table ") == 1 and f"(Table {table})" in found["numbers"][table]
     assert "Minimum Voltage (bits 16:8) [static: no]" in found["field"]
     assert "150..480" in found["field"]
+
+
+def test_pdo_and_rdo_tables_are_served_whole(usb_pd):
+    """Each of the nine is 32 bits, tiled by its fields with no gap or overlap."""
+    _, data = usb_pd
+    by_table = {r["table"]: r for r in data["registers"]}
+    assert {t: (by_table[t]["name"], by_table[t]["source_page"]) for t in USB_PD_PDOS_RDOS} == USB_PD_PDOS_RDOS
+    for table in USB_PD_PDOS_RDOS:
+        covered = sorted(b for f in by_table[table]["fields"]
+                         for b in range(int(f["bit_field"].split("-")[1]), int(f["bit_field"].split("-")[0]) + 1))
+        assert covered == list(range(32)), table
+        assert all(isinstance(f["static"], bool) and f["name"] for f in by_table[table]["fields"]), table
+        assert not any("subfields" in f for f in by_table[table]["fields"]), table
+
+
+def test_pdo_and_rdo_tables_resolve_through_the_server():
+    probe = ("import json, server; print(json.dumps({"
+             "'names': {t: server.get_register(n) for t, (n, _) in %r.items()}, "
+             "'numbers': {t: server.search_register(t) for t in %r}, "
+             "'field': server.explain_bitfield('Adjustable Voltage Supply RDO', 'Operating Current')}))"
+             % (USB_PD_PDOS_RDOS, list(USB_PD_PDOS_RDOS)))
+    found = _usb_pd(probe)
+    for table, (_, page) in USB_PD_PDOS_RDOS.items():
+        assert f"(Table {table})" in found["names"][table] and "not found" not in found["names"][table].lower()
+        assert f"Table {table}, page {page}" in found["names"][table]
+        assert found["numbers"][table].count("(Table ") == 1 and f"(Table {table})" in found["numbers"][table]
+    assert "Operating Current (bits 6:0) [static: no] (page 144)" in found["field"]
 
 
 def test_byte_fields_agree_with_bit_fields(usb_pd):
@@ -196,7 +235,8 @@ def test_every_output_that_prints_a_field_shows_its_page():
 def test_field_source_pages_are_later_than_the_object_and_in_the_data(usb_pd):
     _, data = usb_pd
     pages = {r["table"]: sum("source_page" in f for f in r["fields"]) for r in data["registers"]}
-    assert {t: n for t, n in pages.items() if n} == {"6.34": 5, "6.40": 7, "6.43": 5, "6.59": 12, "6.70": 9}
+    assert {t: n for t, n in pages.items() if n} == {"6.8": 4, "6.22": 1, "6.34": 5, "6.40": 7, "6.43": 5, "6.59": 12,
+                                                  "6.70": 9}
     for r in data["registers"]:
         for f in r["fields"]:
             assert f.get("source_page", r["source_page"] + 1) > r["source_page"], (r["table"], f["bit_field"])

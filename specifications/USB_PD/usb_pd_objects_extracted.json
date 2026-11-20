@@ -8,6 +8,341 @@
   },
   "registers": [
     {
+      "name": "Fixed 5V Source PDO Format",
+      "table": "6.8",
+      "width": 32,
+      "source_page": 132,
+      "fields": [
+        {
+          "bit_field": "31-30",
+          "name": "PDO Type",
+          "static": true,
+          "description": "Other values are used to describe other PDOs.",
+          "values": {
+            "00b": "Fixed Voltage"
+          }
+        },
+        {
+          "bit_field": "29-29",
+          "name": "Dual-Role Power",
+          "static": true,
+          "description": "This bit Shall match the Dual-Role Power bit set in \"5V Fixed Voltage PDO - Sink\"",
+          "values": {
+            "0b": "Port cannot change Power Role via the PR_Swap Message process",
+            "1b": "Port may change Power Role via the PR_Swap Message process"
+          }
+        },
+        {
+          "bit_field": "28-28",
+          "name": "USB Suspend Supported",
+          "static": true,
+          "values": {
+            "0b": "Sink Shall Not apply the [USB2], [USB3] or [USB4] rules for suspend and May continue to draw the Negotiated power.",
+            "1b": "Sink Shall follow the [USB2], [USB3] or [USB4] rules for suspend and resume."
+          }
+        },
+        {
+          "bit_field": "27-27",
+          "name": "Unconstrained Power",
+          "static": false,
+          "values": {
+            "0b": "The Source is limiting its available output power based on its own internal power usage.",
+            "1b": "An external Source of power is available that is sufficient to adequately power the Source system while charging external devices, or when the Source's primary function is to charge external devices"
+          }
+        },
+        {
+          "bit_field": "26-26",
+          "name": "USB Communications Capable",
+          "static": true,
+          "values": {
+            "0b": "Port is not capable of communication over the USB data lines",
+            "1b": "Port is capable of communication over the USB data lines"
+          }
+        },
+        {
+          "bit_field": "25-25",
+          "name": "Dual-Role Data",
+          "static": true,
+          "description": "For DRP capable devices, this bit Shall match the Dual-Role Data bit set in \"5V Fixed Voltage PDO - Sink\"",
+          "values": {
+            "0b": "Port cannot change Data Role via the DR_Swap Message process",
+            "1b": "Port may change Data Role via the DR_Swap Message process"
+          }
+        },
+        {
+          "bit_field": "24-24",
+          "name": "Unchunked Extended Messages Supported",
+          "static": true,
+          "values": {
+            "0b": "Port does not support Unchunked Extended Message",
+            "1b": "Port supports both Chunked and Unchunked Extended Message"
+          }
+        },
+        {
+          "bit_field": "23-23",
+          "name": "EPR Capable",
+          "static": true,
+          "values": {
+            "0b": "Source will only provide power Capabilities in the Standard Power Range.",
+            "1b": "Source is capable of providing power Capabilities in the Extended Power Range. The Source may enter EPR Mode when requested by an EPR Capable Sink."
+          }
+        },
+        {
+          "bit_field": "22-22",
+          "name": "Reserved",
+          "static": true,
+          "source_page": 133,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "21-20",
+          "name": "Peak Current",
+          "static": false,
+          "source_page": 133,
+          "description": "See Section 6.4.1.3.13."
+        },
+        {
+          "bit_field": "19-10",
+          "name": "Voltage",
+          "static": true,
+          "source_page": 133,
+          "description": "Voltage, in 50mV units. All other values are Invalid.",
+          "values": {
+            "100": "Required voltage value (5V)."
+          }
+        },
+        {
+          "bit_field": "9-0",
+          "name": "Maximum Current",
+          "static": false,
+          "source_page": 133,
+          "description": "Maximum amount of current supported at this voltage, in 10mA units. All other values are Invalid.",
+          "values": {
+            "0..500": "Allowed current values (0 - 5A)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Fixed 5V Sink PDO Format",
+      "table": "6.9",
+      "width": 32,
+      "source_page": 133,
+      "fields": [
+        {
+          "bit_field": "31-30",
+          "name": "PDO Type",
+          "static": true,
+          "description": "Other values are used to describe other PDOs.",
+          "values": {
+            "00b": "Fixed Voltage"
+          }
+        },
+        {
+          "bit_field": "29-29",
+          "name": "Dual-Role Power",
+          "static": true,
+          "description": "This bit Shall match the Dual-Role Power bit set in \"5V Fixed Voltage PDO - Source\".",
+          "values": {
+            "0b": "Port cannot change Power Role via the PR_ Swap process.",
+            "1b": "Port may change Power Role via the PR_ Swap process."
+          }
+        },
+        {
+          "bit_field": "28-28",
+          "name": "Higher Capability",
+          "static": true,
+          "values": {
+            "0b": "Sink can operate with full functionality at vSafe5V.",
+            "1b": "Sink requires higher than vSafe5V to operate with full functionality."
+          }
+        },
+        {
+          "bit_field": "27-27",
+          "name": "Unconstrained Power",
+          "static": false,
+          "values": {
+            "0b": "The Sink may require power from VBUS on this Port.",
+            "1b": "The Device's power requirements could be fulfilled by another Source of power (e.g. a different USBC Port, barrel jack, etc)."
+          }
+        },
+        {
+          "bit_field": "26-26",
+          "name": "USB Communications Capable",
+          "static": true,
+          "values": {
+            "0b": "Port is not capable of communication over the USB data lines.",
+            "1b": "Port is capable of communication over the USB data lines."
+          }
+        },
+        {
+          "bit_field": "25-25",
+          "name": "Dual-Role Data",
+          "static": true,
+          "description": "For DRP capable devices, this bit Shall match the Dual-Role Data bit set in \"5V Fixed Voltage PDO - Source\".",
+          "values": {
+            "0b": "Port cannot change Data Role via the DR_Swap Message process.",
+            "1b": "Port may change Data Role via the DR_Swap Message process."
+          }
+        },
+        {
+          "bit_field": "24-23",
+          "name": "Fast Role Swap required USB Type-C Current",
+          "static": false,
+          "values": {
+            "00b": "Fast Role Swap not supported (default)",
+            "01b": "Default USB Port",
+            "10b": "1.5A@5V",
+            "11b": "3.0A@5V"
+          }
+        },
+        {
+          "bit_field": "22-20",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "19-10",
+          "name": "Voltage",
+          "static": true,
+          "description": "Voltage, in 50mV units. Fixed PDOs with Voltages other than 5V are defined in Table 6.10.",
+          "values": {
+            "100": "Required voltage value (5V)."
+          }
+        },
+        {
+          "bit_field": "9-0",
+          "name": "Maximum Current",
+          "static": false,
+          "description": "Maximum amount of current consumed at this voltage, in 10mA units. All other values are Invalid.",
+          "values": {
+            "0..500": "Allowed current values (0 - 5A)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Fixed PDO (>5V)",
+      "table": "6.10",
+      "width": 32,
+      "source_page": 134,
+      "fields": [
+        {
+          "bit_field": "31-30",
+          "name": "PDO Type",
+          "static": true,
+          "description": "Other values are used to describe other PDOs.",
+          "values": {
+            "00b": "Fixed Voltage"
+          }
+        },
+        {
+          "bit_field": "29-22",
+          "name": "Device Flags",
+          "static": false,
+          "description": "Reserved, receiver Shall ignore this field. This field is populated for the 5V Fixed PDO in position 1 of the Capabilities Message. See Table 6.8 and Table 6.9 for details."
+        },
+        {
+          "bit_field": "21-20",
+          "name": "Peak Current",
+          "static": false,
+          "description": "When transmitted by Source: See Section 6.4.1.3.13. When transmitted by Sink: Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "19-10",
+          "name": "Voltage",
+          "static": false,
+          "description": "Voltage, in 50mV units. See Section 3.2.4 and Section 3.2.5 for allowed values."
+        },
+        {
+          "bit_field": "9-0",
+          "name": "Maximum/Operational Current",
+          "static": false,
+          "description": "Maximum amount of current supported (for Source) or consumed (for Sink) at this voltage, in 10mA units. All other values are Invalid; receiver Should consider this Power Data Object as Invalid.",
+          "values": {
+            "0..500": "Allowed current values (0 - 5A)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Battery PDO",
+      "table": "6.11",
+      "width": 32,
+      "source_page": 134,
+      "fields": [
+        {
+          "bit_field": "31-30",
+          "name": "PDO Type",
+          "static": true,
+          "description": "Other values are used to describe other PDOs.",
+          "values": {
+            "01b": "Battery"
+          }
+        },
+        {
+          "bit_field": "29-20",
+          "name": "Maximum Voltage",
+          "static": false,
+          "description": "Maximum voltage supported, in 50mV units. See Section 3.2.5.1 for allowed values."
+        },
+        {
+          "bit_field": "19-10",
+          "name": "Minimum Voltage",
+          "static": false,
+          "description": "Minimum voltage supported, in 50mV units. See Section 3.2.5.1 for allowed values."
+        },
+        {
+          "bit_field": "9-0",
+          "name": "Maximum Power",
+          "static": false,
+          "description": "Maximum amount of power supported (for Source) or consumed (for Sink), in 250mW units. All other values are Invalid; receiver Should consider this Power Data Object as Invalid. Note: This field describes Power, not Current.",
+          "values": {
+            "0..400": "Allowed power values (0 - 100W)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Variable PDO",
+      "table": "6.12",
+      "width": 32,
+      "source_page": 135,
+      "fields": [
+        {
+          "bit_field": "31-30",
+          "name": "PDO Type",
+          "static": true,
+          "description": "Other values are used to describe other PDOs.",
+          "values": {
+            "10b": "Variable (non-Battery)"
+          }
+        },
+        {
+          "bit_field": "29-20",
+          "name": "Maximum Voltage",
+          "static": false,
+          "description": "Maximum voltage supported, in 50mV units. See Section 3.2.5.1 for allowed values."
+        },
+        {
+          "bit_field": "19-10",
+          "name": "Minimum Voltage",
+          "static": false,
+          "description": "Minimum voltage supported, in 50mV units. For a Source, this field Shall Not be less than 80% of the Maximum Voltage field value. See Section 3.2.5.1 for allowed values."
+        },
+        {
+          "bit_field": "9-0",
+          "name": "Maximum Current",
+          "static": false,
+          "description": "Maximum amount of current supported (for Source) or consumed (for Sink) in this voltage range, in 10mA units. All other values are Invalid; receiver Should consider this Power Data Object as Invalid. For a Sink, this field May describe either the maximum current the Sink will ever require or the current that would be sufficient to operate the Sink in one of its modes of operations.",
+          "values": {
+            "0..500": "Allowed current values (0 - 5A)."
+          }
+        }
+      ]
+    },
+    {
       "name": "SPR Programmable Power Supply Source APDO",
       "table": "6.13",
       "width": 32,
@@ -337,6 +672,291 @@
           "values": {
             "0..240": "Allowed power values (0 - 240W)."
           }
+        }
+      ]
+    },
+    {
+      "name": "Fixed and Variable RDO",
+      "table": "6.19",
+      "width": 32,
+      "source_page": 142,
+      "fields": [
+        {
+          "bit_field": "31-28",
+          "name": "Object Position",
+          "static": false,
+          "description": "See Section 6.4.2.1.5 ."
+        },
+        {
+          "bit_field": "27-27",
+          "name": "Giveback",
+          "static": false,
+          "description": "Deprecated, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "26-26",
+          "name": "Capability Missmatch",
+          "static": false,
+          "description": "See Section 6.4.2.1.6 ."
+        },
+        {
+          "bit_field": "25-25",
+          "name": "USB Communications Cable",
+          "static": true,
+          "description": "See Section 6.4.2.1.7 ."
+        },
+        {
+          "bit_field": "24-24",
+          "name": "No USB Suspend",
+          "static": true,
+          "description": "See Section 6.4.2.1.8 ."
+        },
+        {
+          "bit_field": "23-23",
+          "name": "Unchunked Extended Messages Supported",
+          "static": true,
+          "description": "See Section 6.4.2.1.9 ."
+        },
+        {
+          "bit_field": "22-22",
+          "name": "EPR Capable",
+          "static": false,
+          "description": "See Section 6.4.2.1.10 ."
+        },
+        {
+          "bit_field": "21-20",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "19-10",
+          "name": "Operating Current",
+          "static": false,
+          "description": "Operating current, in 10mA units Indicates the highest current the Sink will draw during the Explicit Contract. A new Request / EPR_Request Message, with an updated Operating Current value, Shall be issued whenever the Sink's power needs change. This value Shall Not exceed the value in the Maximum Current field of the Source_Capabilities Message."
+        },
+        {
+          "bit_field": "9-0",
+          "name": "Maximum Operating Current",
+          "static": false,
+          "description": "Deprecated, transmitter Shall set this field equal to \"Operating Current\", receiver should ignore this field."
+        }
+      ]
+    },
+    {
+      "name": "Battery RDO",
+      "table": "6.20",
+      "width": 32,
+      "source_page": 142,
+      "fields": [
+        {
+          "bit_field": "31-28",
+          "name": "Object Position",
+          "static": false,
+          "description": "See Section 6.4.2.1.5 ."
+        },
+        {
+          "bit_field": "27-27",
+          "name": "Giveback",
+          "static": false,
+          "description": "Deprecated, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "26-26",
+          "name": "Capability Missmatch",
+          "static": false,
+          "description": "See Section 6.4.2.1.6 ."
+        },
+        {
+          "bit_field": "25-25",
+          "name": "USB Communications Cable",
+          "static": true,
+          "description": "See Section 6.4.2.1.7 ."
+        },
+        {
+          "bit_field": "24-24",
+          "name": "No USB Suspend",
+          "static": true,
+          "description": "See Section 6.4.2.1.8 ."
+        },
+        {
+          "bit_field": "23-23",
+          "name": "Unchunked Extended Messages Supported",
+          "static": true,
+          "description": "See Section 6.4.2.1.9 ."
+        },
+        {
+          "bit_field": "22-22",
+          "name": "EPR Capable",
+          "static": false,
+          "description": "See Section 6.4.2.1.10 ."
+        },
+        {
+          "bit_field": "21-20",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "19-10",
+          "name": "Operating Power",
+          "static": false,
+          "description": "Operating Power, in 250mW units Indicates the highest power the Sink will draw throughout the Explicit Contract."
+        },
+        {
+          "bit_field": "9-0",
+          "name": "Maximum Operating Power",
+          "static": false,
+          "description": "Deprecated, transmitter Shall set this field equal to \"Operating Power\", receiver should ignore this field."
+        }
+      ]
+    },
+    {
+      "name": "Programmable Power Supply RDO",
+      "table": "6.21",
+      "width": 32,
+      "source_page": 143,
+      "fields": [
+        {
+          "bit_field": "31-28",
+          "name": "Object Position",
+          "static": false,
+          "description": "See Section 6.4.2.1.5 ."
+        },
+        {
+          "bit_field": "27-27",
+          "name": "Giveback",
+          "static": false,
+          "description": "Deprecated, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "26-26",
+          "name": "Capability Missmatch",
+          "static": false,
+          "description": "See Section 6.4.2.1.6 ."
+        },
+        {
+          "bit_field": "25-25",
+          "name": "USB Communications Cable",
+          "static": true,
+          "description": "See Section 6.4.2.1.7 ."
+        },
+        {
+          "bit_field": "24-24",
+          "name": "No USB Suspend",
+          "static": true,
+          "description": "See Section 6.4.2.1.8 ."
+        },
+        {
+          "bit_field": "23-23",
+          "name": "Unchunked Extended Messages Supported",
+          "static": true,
+          "description": "See Section 6.4.2.1.9 ."
+        },
+        {
+          "bit_field": "22-22",
+          "name": "EPR Capable",
+          "static": false,
+          "description": "See Section 6.4.2.1.10 ."
+        },
+        {
+          "bit_field": "21-21",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "20-9",
+          "name": "Output Voltage",
+          "static": false,
+          "description": "Requested output voltage at the Source's connector, in 20mV units. Voltage Shall be greater than or equal to the Minimum. Voltage field and less than or equal to the Maximum. Voltage field in the selected APDO."
+        },
+        {
+          "bit_field": "8-7",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "6-0",
+          "name": "Operating Current",
+          "static": false,
+          "description": "Operating current, in 50mA units. Indicates the highest current the Sink will draw during the Explicit Contract. A new Request / EPR_Request Message, with an updated Operating Current value, Shall be issued whenever the Sink's power needs change. This value Shall Not exceed the value in the Maximum Current field of the Source_Capabilities Message."
+        }
+      ]
+    },
+    {
+      "name": "Adjustable Voltage Supply RDO",
+      "table": "6.22",
+      "width": 32,
+      "source_page": 143,
+      "fields": [
+        {
+          "bit_field": "31-28",
+          "name": "Object Position",
+          "static": false,
+          "description": "See Section 6.4.2.1.5 ."
+        },
+        {
+          "bit_field": "27-27",
+          "name": "Giveback",
+          "static": false,
+          "description": "Deprecated, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "26-26",
+          "name": "Capability Missmatch",
+          "static": false,
+          "description": "See Section 6.4.2.1.6 ."
+        },
+        {
+          "bit_field": "25-25",
+          "name": "USB Communications Cable",
+          "static": true,
+          "description": "See Section 6.4.2.1.7 ."
+        },
+        {
+          "bit_field": "24-24",
+          "name": "No USB Suspend",
+          "static": true,
+          "description": "See Section 6.4.2.1.8 ."
+        },
+        {
+          "bit_field": "23-23",
+          "name": "Unchunked Extended Messages Supported",
+          "static": true,
+          "description": "See Section 6.4.2.1.9 ."
+        },
+        {
+          "bit_field": "22-22",
+          "name": "EPR Capable",
+          "static": false,
+          "description": "See Section 6.4.2.1.10 ."
+        },
+        {
+          "bit_field": "21-21",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "20-9",
+          "name": "Output Voltage",
+          "static": false,
+          "description": "Requested output voltage at the Source's connector. The 12-bit field is encoded in 25mV units; however, Bits 10..9 Shall be set to 00b, so the effective voltage step size is 100mV (matching vAvsStep). Voltage Shall be greater than or equal to the Minimum Voltage field and less than or equal to the Maximum Voltage field in the selected APDO."
+        },
+        {
+          "bit_field": "8-7",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "bit_field": "6-0",
+          "name": "Operating Current",
+          "static": false,
+          "source_page": 144,
+          "description": "Operating current, in 50mA units. Indicates the highest current the Sink will draw during the Explicit Contract. A new Request / EPR_Request Message, with an updated Operating Current value, Shall be issued whenever the Sink's power needs change. This value is limited by the contents of the data object within the received Source_Capabilities Message referenced by the Object Position field. For an SPR AVS, this value Shall Not exceed the value in the Maximum Current field of the Source_Capabilities Message. For EPR AVS, the Operating Current field Shall Not exceed RoundDown((PDP field from the Source_Capabilities Message) ÷ (Output voltage from this RDO)) to 50mA."
         }
       ]
     },

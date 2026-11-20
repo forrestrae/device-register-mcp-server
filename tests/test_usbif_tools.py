@@ -904,10 +904,14 @@ def test_info_reader_needs_a_prefix_and_a_known_format():
 USB_PD_PDF = Path(os.environ.get("USB_PD_PDF") or
                   ROOT / "specifications" / "USB_PD" / "docs" / "USB_PD_R3.3_V1.0_2026_10_16.pdf")
 
-# (table, rows, width in bits, source page, aliases), from the plan's trial table.
+# (table, rows, width in bits, source page, aliases), in the manifest's order.
 USB_PD_TABLES = [
+    ("6.8", 12, 32, 132, []), ("6.9", 10, 32, 133, []), ("6.10", 5, 32, 134, []),
+    ("6.11", 4, 32, 134, []), ("6.12", 4, 32, 135, []),
     ("6.13", 9, 32, 136, []), ("6.14", 8, 32, 137, []), ("6.15", 6, 32, 138, []),
     ("6.16", 7, 32, 139, []), ("6.17", 6, 32, 140, []),
+    ("6.19", 10, 32, 142, []), ("6.20", 10, 32, 142, []), ("6.21", 11, 32, 143, []),
+    ("6.22", 11, 32, 143, []),
     ("6.24", 6, 32, 146, ["BSDO"]), ("6.29", 5, 32, 154, ["SIDO1"]), ("6.30", 5, 32, 154, ["SIDO2"]),
     ("6.32", 3, 32, 156, []),
     ("6.34", 8, 32, 159, []), ("6.38", 1, 32, 162, []), ("6.39", 2, 32, 162, []),
@@ -1116,7 +1120,7 @@ def test_usb_pd_field_pages(usb_pd):
 def test_usb_pd_hyphen_joins(usb_pd):
     _, ref = usb_pd
     joins = ref["hyphen_joins"]
-    assert len(joins) == 30
+    assert len(joins) == 47
     assert {"table": "6.38", "bits": "31-0", "page": 162, "split": "ven-|dor.", "word": "vendor"} in joins
     assert {j["word"] for j in joins} >= {"EPR_Source_Capabilities", "rounded-up", "milliseconds"}
 
@@ -1137,7 +1141,7 @@ def test_usb_pd_extract_cli(usb_pd, tmp_path):
     out = tmp_path / "out.json"
     result = _run("tools/extract_registers.py", str(USB_PD_PDF), "--manifest", str(manifest), "-o", str(out))
     assert result.returncode == 0, result.stderr
-    assert "30 line-wrap hyphen(s) dropped" in result.stderr
+    assert "47 line-wrap hyphen(s) dropped" in result.stderr
     assert "hyphen join: Table 6.38 [31-0] p.162: ven-|dor. -> vendor" in result.stderr
     data = json.loads(out.read_text())
     assert set(data) == {"document", "registers"}
@@ -1248,13 +1252,39 @@ def test_usb_pd_header_cells_place_the_columns_where_the_rows_are(usb_pd):
     assert words[1] - edges[1] > 60 and words[3] - edges[3] > 60 and abs(words[2] - edges[2]) < 0.1
 
 
+@needs_pdf
+def test_b_prefixed_bit_ranges_are_read(usb_pd):
+    """Battery RDO writes its last two rows as 'B19...10' and 'B9...0'; with them the 32 bits tile."""
+    _, ref = usb_pd
+    obj = _obj(ref, "6.20")
+    assert obj["width"] == 32 and obj["source_page"] == 142
+    bits = [f["bit_field"] for f in obj["fields"]]
+    assert bits[-3:] == ["21-20", "19-10", "9-0"]
+    assert [f["name"] for f in obj["fields"][-2:]] == ["Operating Power", "Maximum Operating Power"]
+    covered = sorted(b for f in obj["fields"] for b in range(int(f["bit_field"].split("-")[1]),
+                                                              int(f["bit_field"].split("-")[0]) + 1))
+    assert covered == list(range(32))
+
+
+@needs_pdf
+def test_header_with_field_in_place_of_field_name_is_read(usb_pd):
+    """Table 6.10 (Bit(s) Field Static Description) now extracts, rows as the PDF prints them."""
+    _, ref = usb_pd
+    obj = _obj(ref, "6.10")
+    assert (obj["name"], obj["width"], obj["source_page"]) == ("Fixed PDO (>5V)", 32, 134)
+    assert [(f["bit_field"], f["name"], f["static"]) for f in obj["fields"]] == [
+        ("31-30", "PDO Type", True), ("29-22", "Device Flags", False), ("21-20", "Peak Current", False),
+        ("19-10", "Voltage", False), ("9-0", "Maximum/Operational Current", False)]
+    assert obj["fields"][0]["values"]["00b"].startswith("Fixed")
+
+
 # ---- tables outside the committed scope (needs the USB PD PDF) ---------------------------
 #
 # Real tables that exercise the parser on layouts the in-scope tables do not use. They are
 # not in the committed manifest or data; a temp manifest names them. Chapter 6 sits on pages
 # 130-210, which keeps each extraction to about a second.
 
-OTHER_TABLES = ["6.10", "6.20", "6.55", "6.66"]
+OTHER_TABLES = ["6.55", "6.66"]
 OTHER_PAGES = (130, 210)
 
 
@@ -1289,21 +1319,6 @@ def test_variable_length_row_is_a_problem_not_the_end_of_the_table(other_tables)
 
 
 @needs_pdf
-def test_b_prefixed_bit_ranges_are_read(other_tables):
-    """Battery RDO writes its last two rows as 'B19...10' and 'B9...0'; with them the 32 bits tile."""
-    _, ref = other_tables
-    assert not _other_problems(ref, "6.20")
-    obj = _obj(ref, "6.20")
-    assert obj["width"] == 32 and obj["source_page"] == 142
-    bits = [f["bit_field"] for f in obj["fields"]]
-    assert bits[-3:] == ["21-20", "19-10", "9-0"]
-    assert [f["name"] for f in obj["fields"][-2:]] == ["Operating Power", "Maximum Operating Power"]
-    covered = sorted(b for f in obj["fields"] for b in range(int(f["bit_field"].split("-")[1]),
-                                                              int(f["bit_field"].split("-")[0]) + 1))
-    assert covered == list(range(32))
-
-
-@needs_pdf
 def test_header_without_static_is_reported_apart_from_a_missing_table(other_tables):
     _, ref = other_tables
     assert _other_problems(ref, "6.55") == [
@@ -1311,19 +1326,6 @@ def test_header_without_static_is_reported_apart_from_a_missing_table(other_tabl
         "(a field table needs a Static column before Description)"]
     assert "6.55" in ref["unreadable"] and "6.55" not in ref["missing"]
     assert not any(o["table"] == "6.55" for o in ref["registers"])
-
-
-@needs_pdf
-def test_header_with_field_in_place_of_field_name_is_read(other_tables):
-    """Table 6.10 (Bit(s) Field Static Description) now extracts, rows as the PDF prints them."""
-    _, ref = other_tables
-    assert not _other_problems(ref, "6.10")
-    obj = _obj(ref, "6.10")
-    assert (obj["name"], obj["width"], obj["source_page"]) == ("Fixed PDO (>5V)", 32, 134)
-    assert [(f["bit_field"], f["name"], f["static"]) for f in obj["fields"]] == [
-        ("31-30", "PDO Type", True), ("29-22", "Device Flags", False), ("21-20", "Peak Current", False),
-        ("19-10", "Voltage", False), ("9-0", "Maximum/Operational Current", False)]
-    assert obj["fields"][0]["values"]["00b"].startswith("Fixed")
 
 
 @needs_pdf
