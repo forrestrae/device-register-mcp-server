@@ -735,8 +735,80 @@ def matches_object(query: str, key: str, reg_info: Dict[str, Any]) -> bool:
             or (table is None and query.lower() in reg_info["description"].lower()))
 
 
-# Tool descriptions for a specification server. A device server keeps each
-# tool's docstring, so its descriptions do not change.
+# Tool descriptions, the text a model reads before calling a tool. A device
+# server and a specification server each get their own set; the docstrings on
+# the tool functions are for readers of this file only.
+DEVICE_TOOL_DESCRIPTIONS: Dict[str, str] = {
+    "search_register": (
+        "Search the device's registers by name, address, or keyword, and return every\n"
+        "match in full.\n"
+        "\n"
+        "A register matches when the query, ignoring case, appears in its name written\n"
+        "with underscores for spaces (e.g. POWER_PATH), in its address (e.g. 0x1A), or\n"
+        "anywhere in its description. Each match prints the address, width, reset, the\n"
+        "source document and page, the description, and every bit field, so a broad\n"
+        "keyword can return many registers. Use get_register when you know the name,\n"
+        "and list_registers to browse names and addresses.\n"
+        "\n"
+        "Args:\n"
+        "    query: Register name or part of it, address (e.g. 0x1A), or keyword\n"
+        "        (e.g. \"interrupt\")\n"
+    ),
+    "explain_bitfield": (
+        "Show the bit fields of one register that match a query, with the register's\n"
+        "address, source, and description.\n"
+        "\n"
+        "The register name is matched as in get_register. A field matches when the\n"
+        "query, ignoring case, appears anywhere in its text: its name, description, or\n"
+        "enumerated values. Each matched field shows its bit positions (e.g. bits 3:1),\n"
+        "access type and field reset (e.g. [R/W, reset 0h]), description, and values.\n"
+        "When no field contains the query, the closest field names are returned with a\n"
+        "note, which also finds names the source document misspells; with no close\n"
+        "name, the reply lists the register's field names (RESERVED omitted). An\n"
+        "unknown register returns the list of register names.\n"
+        "\n"
+        "When the register carries a specification data object, the reply adds the\n"
+        "register's Specification block, and each matched field gets a Specification\n"
+        "line saying where its bits land in that object: the field it equals, part of\n"
+        "a field, the fields it spans, or the whole object.\n"
+        "\n"
+        "Args:\n"
+        "    register: Register name, with spaces or underscores, any case\n"
+        "    field: Field name or part of it, or a word from its description\n"
+    ),
+    "list_registers": (
+        "List every register of the device in address order: address, name, width in\n"
+        "bits and bytes, reset value, and source page, headed by the source document's\n"
+        "literature number and revision.\n"
+        "\n"
+        "Use it to see the whole register map in one call, check register sizes, or\n"
+        "find a register's exact name before calling get_register. It shows no\n"
+        "descriptions or bit fields.\n"
+    ),
+    "get_register": (
+        "Look up one register by name and return it in full: address, width, reset,\n"
+        "a Source line (the document's literature number, revision, date, and the page\n"
+        "that describes the register), the description, and every bit field with its\n"
+        "bit positions, access type, field reset, description, and enumerated values.\n"
+        "\n"
+        "The name must match a register's whole name, ignoring case and treating\n"
+        "spaces and underscores alike, so \"Power Path Status\" and \"POWER_PATH_STATUS\"\n"
+        "are the same register. An unknown name returns every register name instead;\n"
+        "use search_register for a partial name, a keyword, or an address.\n"
+        "\n"
+        "When the register carries a specification data object (for example a USB PD\n"
+        "VDO, PDO, or RDO), the reply adds a Specification block naming the object or\n"
+        "candidate objects, which bits of the object the register holds, and the\n"
+        "server that serves the specification; look the object's fields up there.\n"
+        "Cite the Source line when a register fact goes into code or a debugging\n"
+        "conclusion.\n"
+        "\n"
+        "Args:\n"
+        "    name: Register name as the source document gives it, with spaces or\n"
+        "        underscores, any case\n"
+    ),
+}
+
 SPECIFICATION_TOOL_DESCRIPTIONS: Dict[str, str] = {
     "search_register": (
         "Search for specification data objects by name, alias, table number, or keyword.\n"
@@ -777,9 +849,9 @@ SPECIFICATION_TOOL_DESCRIPTIONS: Dict[str, str] = {
 }
 
 
-def tool_description(name: str) -> str | None:
-    """The specification description for a tool, or None to keep its docstring."""
-    return SPECIFICATION_TOOL_DESCRIPTIONS[name] if IS_SPECIFICATION else None
+def tool_description(name: str) -> str:
+    """The description a model sees for a tool, chosen by the manifest's kind."""
+    return (SPECIFICATION_TOOL_DESCRIPTIONS if IS_SPECIFICATION else DEVICE_TOOL_DESCRIPTIONS)[name]
 
 
 # ---------------------------------------------------------------------------
@@ -897,11 +969,7 @@ if not IS_SPECIFICATION:
 @mcp.tool(description=tool_description("search_register"))
 @serving
 def search_register(query: str) -> str:
-    """Search for device register information by name, address, or keyword.
-
-    Args:
-        query: Register name, address (e.g. 0x1A), or search term (e.g. "interrupt")
-    """
+    """Search registers or data objects; see the *_TOOL_DESCRIPTIONS tables for behavior."""
     q = query.upper()
     results: List[str] = []
 
@@ -944,12 +1012,7 @@ def search_register(query: str) -> str:
 @mcp.tool(description=tool_description("explain_bitfield"))
 @serving
 def explain_bitfield(register: str, field: str) -> str:
-    """Get detailed information about a specific bit field within a register.
-
-    Args:
-        register: Register name (e.g. STATUS, MODE, POWER_PATH_STATUS)
-        field: Bit field name or part of the name (e.g. "Connection State", "Mode")
-    """
+    """Show the matching fields of one register or data object; see the *_TOOL_DESCRIPTIONS tables."""
     key = lookup_key(register)
     if key is None:
         if IS_SPECIFICATION:
@@ -1018,11 +1081,7 @@ def explain_bitfield(register: str, field: str) -> str:
 @mcp.tool(description=tool_description("list_registers"))
 @serving
 def list_registers() -> str:
-    """List every register with its address, width, reset value and source page.
-
-    One call gives the register map: use it to check sizes or find a name
-    before calling get_register.
-    """
+    """List every register or data object; see the *_TOOL_DESCRIPTIONS tables."""
     source = format_source(DOCUMENT, None)
     if IS_SPECIFICATION:
         lines = [f"{DEVICE_NAME} data objects ({len(REGISTERS)})" + (f", source: {source}" if source else "")]
@@ -1043,15 +1102,7 @@ def list_registers() -> str:
 @mcp.tool(description=tool_description("get_register"))
 @serving
 def get_register(name: str) -> str:
-    """Exact lookup of a register by name (case-insensitive).
-
-    Returns structured output: address, width, reset, the source document
-    revision and page when recorded, description, and all bit fields.
-    If not found, lists available register names.
-
-    Args:
-        name: Register name (e.g. "STATUS", "Mode", "POWER_PATH_STATUS")
-    """
+    """Look up one register or data object by name; see the *_TOOL_DESCRIPTIONS tables."""
     key = lookup_key(name)
     if key is None:
         if IS_SPECIFICATION:

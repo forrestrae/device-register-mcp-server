@@ -233,6 +233,29 @@ def test_server_serves_device(manifest_path):
     assert "not found" not in result["explain"].lower(), "explain_bitfield rejected a register name with spaces"
 
 
+DESCRIPTION_PROBE = r"""
+import asyncio, json, server
+print(json.dumps({t.name: t.description for t in asyncio.run(server.mcp.list_tools())}))
+"""
+
+
+@pytest.mark.parametrize("manifest_path", DEVICE_MANIFESTS, ids=_ids(DEVICE_MANIFESTS))
+def test_device_tool_descriptions(manifest_path):
+    """A device server's tools carry their full contract, not the function docstrings."""
+    env = dict(os.environ, DEVICE_CONFIG=str(manifest_path))
+    out = subprocess.run([sys.executable, "-c", DESCRIPTION_PROBE], cwd=ROOT, env=env,
+                         capture_output=True, text=True, check=True).stdout
+    tools = json.loads(out.strip().splitlines()[-1])
+    assert sorted(tools) == ["explain_bitfield", "get_register", "list_registers", "search_register"]
+    for name, description in tools.items():
+        assert "register" in description and "data object" not in description.split("\n")[0], name
+        assert "TOOL_DESCRIPTIONS" not in description, f"{name} fell back to its docstring"
+    assert "Source line" in tools["get_register"]
+    assert "spaces and underscores alike" in tools["get_register"]
+    assert "closest field names" in tools["explain_bitfield"]
+    assert "address order" in tools["list_registers"]
+
+
 @pytest.mark.parametrize("cell, expected", [
     ("AC2_PRESENT_MA\nSK", "AC2_PRESENT_MASK"),
     ("PortGuaranteedPDP_0p5\nW", "PortGuaranteedPDP_0p5W"),  # SLVUCR8B p.55, 78h bits 40-32

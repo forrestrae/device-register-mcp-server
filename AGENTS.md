@@ -1,6 +1,6 @@
 # Device Register Documentation MCP Server
 
-This is a **device-generic** MCP server that provides register documentation for
+This is a device-generic MCP server that provides register documentation for
 hardware devices, extracted from their official manufacturer manuals, and data-object
 documentation for the standards those devices implement. One server binary
 (`server.py`) serves whichever device a `device.json` manifest, or whichever
@@ -16,7 +16,7 @@ with a different `DEVICE_CONFIG`):
 | `tps25751-docs` | TPS25751 USB-C PD controller | `mcp__tps25751-docs__*` |
 | `bq25798-docs` | BQ25798 buck-boost charger | `mcp__bq25798-docs__*` |
 
-**Use `tps25751-docs`** for the host PD controller's own registers, and **`bq25798-docs`**
+Use `tps25751-docs` for the host PD controller's own registers, and `bq25798-docs`
 for the downstream charger reached over the TPS25751's I2Cc bus. Both expose the same
 four tools and the same resource URIs (under each device's own `uri_scheme`).
 
@@ -101,94 +101,21 @@ of truth for that source, validated at startup against the schema in the same fo
 
 ## Available Tools
 
-Each server exposes four tools (shown below for `tps25751-docs`; the `bq25798-docs`
-server exposes the identical tools under the `mcp__bq25798-docs__` prefix).
+Each server exposes the same four tools under its own prefix (`mcp__tps25751-docs__*`,
+`mcp__bq25798-docs__*`, `mcp__usb-pd-docs__*`):
 
-### `mcp__tps25751-docs__search_register`
+| Tool | Use it for |
+|---|---|
+| `get_register(name)` | One register in full, by its exact name (spaces or underscores, any case), with its Source line to cite. |
+| `search_register(query)` | Registers whose name, address, or description contains the query. |
+| `explain_bitfield(register, field)` | The fields of one register that match a query, with the closest names when none contains it. |
+| `list_registers()` | The register map in one call: address, name, width, reset, and source page. |
 
-Search for registers by name, address, or keyword.
-
-**Parameters:**
-- `query` (string): Register name, address, or search term
-
-**Examples:**
-```
-search_register("MODE")           # Find MODE register
-search_register("0x1A")          # Find register at address 0x1A
-search_register("interrupt")     # Find all interrupt-related registers
-search_register("boot")          # Find boot-related registers
-```
-
-**Returns:**
-- Register name and address
-- Full description from TI manual
-- All bit fields with positions, access types, and descriptions
-- Enumerated values where applicable
-
-### `mcp__tps25751-docs__explain_bitfield`
-
-Get detailed information about specific bit fields within a register.
-
-**Parameters:**
-- `register` (string): Register name (e.g., "STATUS", "MODE")
-- `field` (string): Bit field name or part of the name
-
-**Examples:**
-```
-explain_bitfield("STATUS", "Connection State")
-explain_bitfield("MODE", "Mode")
-explain_bitfield("INTERRUPT_EVENT_FOR_I2CT_IRQ", "Liquid Detection")
-```
-
-**Returns:**
-- Register address, source document and page, and description
-- Matching bit field(s) with:
-  - Bit positions (e.g., "bits 3:1" or "bit 30")
-  - Access type and field reset, e.g. `[R/W, reset 0h]`
-  - Detailed description
-  - Enumerated values (e.g., "0h = No connection", "1h = Port disabled")
-  - For a register that carries a USB PD object, where the field's bits land in it (see
-    Cross-references from devices to specifications)
-- Register names are accepted with spaces or underscores, in any case.
-- When no field contains the query, the closest field names are matched instead, so a
-  search still finds fields the document misspells (revision B of the TPS25751 manual
-  spells "Capabalities"). With no close match, the reply lists the field names only.
-
-### `mcp__tps25751-docs__list_registers`
-
-The register map in one call: every register's address, name, width in bits and bytes,
-reset value, and source page, headed by the source document. Use it to check register
-sizes or find a name before calling `get_register`.
-
-**Parameters:** none
-
-### `mcp__tps25751-docs__get_register`
-
-Exact, case-insensitive lookup of a register by name. Unlike `search_register`
-(which does fuzzy/keyword matching), this returns the single named register or
-an error with the full list of available register names.
-
-**Parameters:**
-- `name` (string): Exact register name (spaces or underscores, any case)
-
-**Examples:**
-```
-get_register("STATUS")
-get_register("Power Path Status")
-get_register("INTERRUPT_EVENT_FOR_I2CT_IRQ")
-```
-
-**Returns:**
-- Address, width, reset value, description, and all bit fields for the named register
-- Source: the document's literature number, revision, and date, plus the page where
-  the register is described (also shown by `search_register`, `explain_bitfield`, and
-  the `register/{reg_name}` resource) (for example `SLVUCR8B (Rev. B, 2026-08), page 19`), when
-  the registers JSON records them. Cite it when a register fact goes into code or a
-  debugging conclusion.
-- Specification: for a register that carries a USB PD data object (30h to 35h, 48h, 77h,
-  78h, 7Ah, 7Bh, 7Dh, 7Eh), the object or candidate objects, which bits of it the register
-  holds, and a note; look the object up in `usb-pd-docs`
-- If not found: list of all available register names
+Each tool's full contract, what it matches, what it prints, and what it returns on a
+miss, is its description in `server.py`: `DEVICE_TOOL_DESCRIPTIONS` for a device and
+`SPECIFICATION_TOOL_DESCRIPTIONS` for a specification. The model reads those at call
+time, so update them with any change to tool behavior. A specification server differs in
+lookup and output; see Serving a specification.
 
 ## Serving a specification
 
@@ -321,22 +248,6 @@ values of a USB PD data object from `usb-pd-docs` the same way. A wrong offset o
 position compiles cleanly and fails only on hardware, so verify each one with the tools
 before you use it in code or in a debugging conclusion.
 
-### Typical Workflow
-
-**Adding support for a new register:**
-
-1. **Search for the register** using `mcp__tps25751-docs__search_register` with
-   `query = "REGISTER_NAME"`. This gives you the address, description, and all fields.
-
-2. **Fetch the exact register** using `mcp__tps25751-docs__get_register` with
-   `name = "REGISTER_NAME"` for a structured single-register view.
-
-3. **Understand specific fields** using `mcp__tps25751-docs__explain_bitfield` with
-   `register = "REGISTER_NAME"` and `field = "field_name"`. This shows bit positions,
-   access types, and enumerated values.
-
-4. Implement the register class using the information from steps 1-3.
-
 ## Data Format
 
 ### JSON Schema
@@ -344,21 +255,22 @@ before you use it in code or in a debugging conclusion.
 Registers follow this structure:
 ```json
 {
-  "offset": "3h",           // Hex offset with 'h' suffix
-  "name": "Mode",
+  "offset": "69h",          // Hex offset with 'h' suffix
+  "name": "Type C State",
   "width": 32,              // Width in bits
   "reset": "00000000h",     // Reset value
   "description": "...",
-  "fields": [
+  "fields": [               // one of the register's four fields
     {
-      "bit_field": "31-0",
-      "name": "Mode",
+      "bit_field": "7-0",
+      "name": "CC Pin for PD",
       "access_type": "R",   // R, R/W, or W
       "reset": "0h",
       "description": "...",
       "values": {           // Optional enumerated values
-        "APP ": "Application mode",
-        "BOOT": "Boot mode"
+        "0h": "Not connected",
+        "1h": "CC1 is used for USB PD communication",
+        "2h": "CC2 is used for USB PD communication"
       }
     }
   ]
@@ -456,7 +368,7 @@ The server is fully device-generic. To serve registers for a different chip:
    | `document_url` | string | Optional stable link to the latest source document, such as `https://www.ti.com/lit/pdf/slvucr8`; used by `tools/fetch_document.py` and `validate_registers.py --fetch`, ignored by the server |
    | `feedback` | object | Optional channel for reporting errors in the source document, used by `tools/document_issues.py`: `{"channel": "form", "name", "url", "rules"}` or `{"channel": "email", "name", "to", "source", "rules"}`, where `rules` may set `ascii_only`, `reject_markup`, and `page_max`; a TI-format manifest without it gets TI's form, any other has no channel; ignored by the server |
 
-   All fields are optional — missing keys fall back to the TPS25751 defaults.
+   All fields are optional. Missing keys fall back to the TPS25751 defaults.
 
    By convention each device gets its own folder `devices/<name>/` holding the
    manifest, registers JSON, and schema (all referenced by plain filename).
@@ -483,7 +395,7 @@ The BQ25798 device lives at `devices/bq25798/` (manifest + registers JSON +
 DEVICE_CONFIG=devices/bq25798/device.json uv run server.py
 ```
 
-Each device uses its **own** schema (the TPS25751 and BQ25798 schemas differ — the
+Each device uses its own schema (the TPS25751 and BQ25798 schemas differ: the
 BQ25798 one additionally allows `"X"` resets, `reset_sources`, and `encoding` metadata).
 
 ## Shared onboarding steps
@@ -528,8 +440,8 @@ these two steps. Run them for any new device or specification.
    (`mcp__<name>-docs__search_register`, `__explain_bitfield`, `__get_register`,
    `__list_registers`) and list `<name>-docs` in `enabledMcpjsonServers`.
 3. Consumer library repos invoke the server from the sibling checkout with
-   `uv --directory ../device-register-mcp-server run server.py`; see Integration with
-   Main Project.
+   `uv --directory ../device-register-mcp-server run server.py`; see
+   `docs/consumer-integration.md`.
 4. Check it starts: `DEVICE_CONFIG=<manifest> uv run server.py`.
 
 ## Cross-references from devices to specifications
@@ -813,137 +725,14 @@ cross-reference check. Run it after any edit to a registers or data JSON.
 
 ### Adding New Registers
 
-Add new register entries to the JSON file following the schema:
-- Use hex format with 'h' suffix (e.g., "3h")
-- Include all required fields: offset, name, width, reset, fields
-- Specify access_type for each field: "R", "R/W", or "W"
-- Add enumerated values where applicable
+Regenerate a TI document's registers JSON from the PDF, as Updating Register Data
+describes, rather than adding entries by hand. For a source the extractor cannot read,
+write entries to the device's schema as the `/add-register-device` skill describes, then
+run the validator.
 
 ## Integration with Main Project
 
-Consumer library repos use these servers to look up register and data-object
-information during development, to verify their register code against the source
-document, and to understand bit fields while debugging. Each server below is added on
-its own, so a repo adds only the ones it needs.
-
-The examples assume the sibling-checkout layout under a common `lib/`, so
-`--directory ../device-register-mcp-server` points at this repo. Adding a server takes
-three edits in the consumer repo:
-
-1. Its entry under `mcpServers` in `.mcp.json`.
-2. Its name in `enabledMcpjsonServers` in `.claude/settings.json`. Without it the server
-   does not load in that repo, even with the `.mcp.json` entry.
-3. Its four tools in `permissions.allow` in `.claude/settings.json`, so they run without
-   a permission prompt.
-
-### TPS25751 registers (`tps25751-docs`)
-
-The TPS25751 USB-C PD controller's own registers, from the TI technical reference
-manual. Used by `lib/TPS25751`.
-
-`.mcp.json`:
-
-```json
-"tps25751-docs": {
-  "type": "stdio",
-  "command": "uv",
-  "args": ["--directory", "../device-register-mcp-server", "run", "server.py"],
-  "env": { "DEVICE_CONFIG": "devices/tps25751/device.json" }
-}
-```
-
-`.claude/settings.json`, in `permissions.allow`:
-
-```json
-"mcp__tps25751-docs__search_register",
-"mcp__tps25751-docs__explain_bitfield",
-"mcp__tps25751-docs__get_register",
-"mcp__tps25751-docs__list_registers"
-```
-
-and `"tps25751-docs"` in `enabledMcpjsonServers`.
-
-### BQ25798 registers (`bq25798-docs`)
-
-The BQ25798 buck-boost charger's registers, from the TI datasheet. Used by
-`lib/BQ25798`, and by TPS25751 work that reaches the charger over the TPS25751's I2Cc
-bus.
-
-`.mcp.json`:
-
-```json
-"bq25798-docs": {
-  "type": "stdio",
-  "command": "uv",
-  "args": ["--directory", "../device-register-mcp-server", "run", "server.py"],
-  "env": { "DEVICE_CONFIG": "devices/bq25798/device.json" }
-}
-```
-
-`.claude/settings.json`, in `permissions.allow`:
-
-```json
-"mcp__bq25798-docs__search_register",
-"mcp__bq25798-docs__explain_bitfield",
-"mcp__bq25798-docs__get_register",
-"mcp__bq25798-docs__list_registers"
-```
-
-and `"bq25798-docs"` in `enabledMcpjsonServers`.
-
-### USB PD data objects (`usb-pd-docs`)
-
-The data objects of the USB Power Delivery specification, R3.3 V1.0: the Discover
-Identity VDOs, Source_Info, battery status and capability, PPS status, the Source
-and Sink Capabilities Extended Data Blocks, the PDO and APDO formats (Tables 6.6 and
-6.7), the Fixed, Battery, and Variable PDOs (Tables 6.8 to 6.12), the Augmented PDOs
-(Tables 6.13 to 6.17), the PDO Peak Current values (Table 6.18), the RDOs (Tables 6.19 to
-6.22), and six objects served for completeness: BIST Modes, the Unstructured VDM Header,
-the Discover SVIDs Responder VDO, Manufacturer_Info, the Country Info Data Block, and the
-Vendor_Defined_Extended Message. Used by `lib/TPS25751`, whose registers 30h to 35h, 48h,
-77h, 78h, 7Ah, 7Bh, 7Dh, and 7Eh carry the identity, capability, PDO, and RDO objects
-other than the EPR AVS APDOs. It pairs with `tps25751-docs`: that server's output names the object and bits a register carries (from
-`devices/tps25751/spec_refs.json`), and this one gives the object's fields and values.
-
-`.mcp.json`:
-
-```json
-"usb-pd-docs": {
-  "type": "stdio",
-  "command": "uv",
-  "args": ["--directory", "../device-register-mcp-server", "run", "server.py"],
-  "env": { "DEVICE_CONFIG": "specifications/USB_PD/specification.json" }
-}
-```
-
-`.claude/settings.json`, in `permissions.allow`:
-
-```json
-"mcp__usb-pd-docs__search_register",
-"mcp__usb-pd-docs__explain_bitfield",
-"mcp__usb-pd-docs__get_register",
-"mcp__usb-pd-docs__list_registers"
-```
-
-and `"usb-pd-docs"` in `enabledMcpjsonServers`.
-
-When a work order or a commit relies on a specification fact, cite it beside the TRM
-citation for the register, pasted from the tool's source line: "USB PD R3.3 V1.0, Table
-6.67 PPS Status Data Block (PPSSDB), page 197". A field on a later page cites its own
-page, for example "Table 6.70 SKEDB, Sink Modes, page 200". Where it places a
-specification field inside a register, also cite the `spec_refs.json` entry, for example "77h bit 0 = SCEDB
-byte 10".
-
-### More than one server
-
-`enabledMcpjsonServers` lists every server the repo uses. For example, `lib/TPS25751`
-with its own registers and the USB PD objects:
-
-```json
-"enabledMcpjsonServers": [
-  "tps25751-docs",
-  "usb-pd-docs"
-]
-```
-
-Consumer library repos document their own use of this server in their own instruction files.
+Consumer library repos (`lib/TPS25751`, `lib/BQ25798`) run these servers from the
+sibling checkout. The `.mcp.json` entry, the `enabledMcpjsonServers` name, and the four
+tool permissions each server needs are in `docs/consumer-integration.md`. Consumer
+repos document their own use of the servers in their own instruction files.

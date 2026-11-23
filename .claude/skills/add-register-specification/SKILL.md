@@ -94,10 +94,12 @@ Never invent a bit position, value, or table. The parser reads them from the PDF
      non-TI document has no channel and `document_issues.py feedback` exits 1.
 3. Write the schema, `<NAME>-object-schema.json`, starting from
    `specifications/USB_PD/USB_PD-object-schema.json`. Top level is a required
-   `document` block plus `registers`. A data object requires `name`, `table`, `width`,
-   `source_page`, and `fields`, and optionally has `aliases` and `description`; it has
-   no `offset` or `reset`. A field has `bit_field`, `name`,
-   `static` (true or false, from the Static column), and optionally `byte_field`,
+   `document` block plus `registers`. A data object requires `name`, `table`, and
+   `source_page`, then either `width` and `fields` or, for a value table, `key_name`
+   and `values`. It optionally has `aliases` and `description`, and has no `offset` or
+   `reset`. A field requires `name` and `bit_field`, except a variable-length field,
+   which has `byte_field` and no `bit_field`. A field optionally has `static` (true or
+   false, from the Static column; absent when the table has none), `byte_field`,
    `source_page` (only when the row starts on a later page than the object's),
    `values`, `values_by_context`, and `subfields`. The `document` block requires the
    specification's id, revision, version, and date, and allows a title. `additionalProperties` is false

@@ -50,8 +50,8 @@ server with `uv --directory ../device-register-mcp-server run server.py`:
 - [TPS25751](https://github.com/forrestrae/TPS25751) uses `tps25751-docs` and `usb-pd-docs`.
 - [BQ25798](https://github.com/forrestrae/BQ25798) uses `bq25798-docs`.
 
-The `.mcp.json` entry and `.claude/settings.json` changes for each server are in the
-Integration with Main Project section of `AGENTS.md`.
+The `.mcp.json` entry and `.claude/settings.json` changes for each server are in
+[`docs/consumer-integration.md`](docs/consumer-integration.md).
 
 ## License
 
