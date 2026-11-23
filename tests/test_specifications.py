@@ -35,18 +35,22 @@ if not USB_PD.exists():
 # added when the extractor learned to read headers whose words are centred in their cells; the
 # Fixed, Battery, and Variable PDOs (6.8 to 6.12) and the RDOs (6.19 to 6.22) came after.
 USB_PD_TABLES = {
+    "6.6": (2, 32), "6.7": (3, 32),
     "6.8": (12, 32), "6.9": (10, 32), "6.10": (5, 32), "6.11": (4, 32), "6.12": (4, 32),
     "6.13": (9, 32), "6.14": (8, 32), "6.15": (6, 32), "6.16": (7, 32), "6.17": (6, 32),
-    "6.19": (10, 32), "6.20": (10, 32), "6.21": (11, 32), "6.22": (11, 32),
+    "6.18": (0, None),  # a value table: four values, no fields, no width
+    "6.19": (10, 32), "6.20": (10, 32), "6.21": (11, 32), "6.22": (11, 32), "6.23": (2, 32),
     "6.24": (6, 32), "6.29": (5, 32), "6.30": (5, 32), "6.32": (3, 32), "6.34": (8, 32),
     "6.38": (1, 32), "6.39": (2, 32), "6.40": (15, 32), "6.41": (10, 32),
-    "6.42": (6, 32), "6.43": (13, 32), "6.44": (8, 32), "6.53": (8, 32),
-    "6.59": (17, 200), "6.64": (5, 72), "6.67": (3, 32), "6.70": (18, 192),
+    "6.42": (6, 32), "6.43": (13, 32), "6.44": (8, 32), "6.53": (8, 32), "6.55": (2, 32),
+    # 6.66, 6.68, and 6.73 end in a variable-length field; the width is that of the fixed fields.
+    "6.59": (17, 200), "6.64": (5, 72), "6.66": (3, 32), "6.67": (3, 32), "6.68": (3, 32), "6.70": (18, 192),
+    "6.73": (2, 16),
 }
 USB_PD_ALIASES = ["BSDO", "SIDO1", "SIDO2", "SCEDB", "BCDB", "PPSSDB", "SKEDB"]
 # Every table with an alias; the rest, the APDO tables and Table 6.32 among them, have none.
 USB_PD_TABLE_ALIASES = {"6.24": ["BSDO"], "6.29": ["SIDO1"], "6.30": ["SIDO2"], "6.59": ["SCEDB"],
-                        "6.64": ["BCDB"], "6.67": ["PPSSDB"], "6.70": ["SKEDB"]}
+                        "6.64": ["BCDB"], "6.67": ["PPSSDB"], "6.68": ["CIDB"], "6.70": ["SKEDB"]}
 # The tables whose header words are centred in their cells, by the name the server serves.
 USB_PD_CENTRED = {
     "6.13": "SPR Programmable Power Supply Source APDO", "6.14": "SPR Programmable Power Supply Sink APDO",
@@ -57,6 +61,7 @@ USB_PD_CENTRED = {
 # The Fixed, Battery, and Variable PDOs and the four RDOs, by the name the server serves, with
 # their source pages.
 USB_PD_PDOS_RDOS = {
+    "6.6": ("PDO Format", 131), "6.7": ("Augmented PDO Format", 132),
     "6.8": ("Fixed 5V Source PDO Format", 132), "6.9": ("Fixed 5V Sink PDO Format", 133),
     "6.10": ("Fixed PDO (>5V)", 134), "6.11": ("Battery PDO", 134), "6.12": ("Variable PDO", 135),
     "6.19": ("Fixed and Variable RDO", 142), "6.20": ("Battery RDO", 142),
@@ -80,7 +85,7 @@ def test_manifest_tables_appear_once(usb_pd):
 
 def test_row_counts_and_widths(usb_pd):
     _, data = usb_pd
-    found = {r["table"]: (len(r["fields"]), r["width"]) for r in data["registers"]}
+    found = {r["table"]: (len(r.get("fields", [])), r.get("width")) for r in data["registers"]}
     assert found == USB_PD_TABLES
 
 
@@ -119,7 +124,7 @@ def test_centred_header_tables_resolve_through_the_server():
 
 
 def test_pdo_and_rdo_tables_are_served_whole(usb_pd):
-    """Each of the nine is 32 bits, tiled by its fields with no gap or overlap."""
+    """Each of the eleven is 32 bits, tiled by its fields with no gap or overlap."""
     _, data = usb_pd
     by_table = {r["table"]: r for r in data["registers"]}
     assert {t: (by_table[t]["name"], by_table[t]["source_page"]) for t in USB_PD_PDOS_RDOS} == USB_PD_PDOS_RDOS
@@ -145,6 +150,18 @@ def test_pdo_and_rdo_tables_resolve_through_the_server():
     assert "Operating Current (bits 6:0) [static: no] (page 144)" in found["field"]
 
 
+def test_pdo_type_selectors(usb_pd):
+    """Tables 6.6 and 6.7 hold the values that say which PDO or APDO table a PDO follows
+    (pages 131 and 132); the spec_refs.json notes for 30h to 34h point at them."""
+    _, data = usb_pd
+    by_table = {r["table"]: {f.get("bit_field", f.get("byte_field")): f for f in r["fields"]}
+                for r in data["registers"] if "fields" in r}
+    assert by_table["6.6"]["31-30"]["values"] == {
+        "00b": "Fixed Voltage", "01b": "Battery", "10b": "Variable (non-Battery)", "11b": "Augmented PDO (APDO)"}
+    assert list(by_table["6.7"]["29-28"]["values"]) == ["00b", "01b", "10b", "11b"]
+    assert [by_table["6.7"]["29-28"]["values"][k] for k in ("00b", "01b", "10b")] == ["PPS", "EPR AVS", "SPR AVS"]
+
+
 def test_byte_fields_agree_with_bit_fields(usb_pd):
     """check_structure compares byte_field with bit_field; no finding may remain unexplained."""
     _, data = usb_pd
@@ -153,7 +170,8 @@ def test_byte_fields_agree_with_bit_fields(usb_pd):
     apply_known_issues(report, data, load_issues(USB_PD), compared_pdf=False)
     unexplained = [f for f in report.findings if not f.message.startswith("known document issue")]
     assert not unexplained, "\n".join(f"{f.severity} [{f.check}] {f.where}: {f.message}" for f in unexplained)
-    assert any("byte_field" in f for r in data["registers"] for f in r["fields"]), "no byte-addressed table found"
+    assert any("byte_field" in f for r in data["registers"] for f in r.get("fields", [])), \
+        "no byte-addressed table found"
 
 
 def test_aliases_resolve(usb_pd):
@@ -234,12 +252,12 @@ def test_every_output_that_prints_a_field_shows_its_page():
 
 def test_field_source_pages_are_later_than_the_object_and_in_the_data(usb_pd):
     _, data = usb_pd
-    pages = {r["table"]: sum("source_page" in f for f in r["fields"]) for r in data["registers"]}
+    pages = {r["table"]: sum("source_page" in f for f in r.get("fields", [])) for r in data["registers"]}
     assert {t: n for t, n in pages.items() if n} == {"6.8": 4, "6.22": 1, "6.34": 5, "6.40": 7, "6.43": 5, "6.59": 12,
                                                   "6.70": 9}
     for r in data["registers"]:
-        for f in r["fields"]:
-            assert f.get("source_page", r["source_page"] + 1) > r["source_page"], (r["table"], f["bit_field"])
+        for f in r.get("fields", []):
+            assert f.get("source_page", r["source_page"] + 1) > r["source_page"], (r["table"], f["name"])
 
 
 def test_device_fields_never_carry_a_page():

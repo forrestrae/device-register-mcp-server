@@ -460,8 +460,9 @@ def discover(manifest_path: Path, pdf: Path, unread: list[str] | None = None) ->
     pages = {(r["table"] if objects else r["offset"]).upper(): r.get("source_page") for r in ref["registers"]}
     # A row of a multi-page specification table can sit on a later page than the
     # title; the USB-IF reference records each field's own page.
-    field_pages = {(r["table"].upper(), f["bit_field"]): f["page"]
-                   for r in ref["registers"] if objects for f in r["fields"] if f.get("page")}
+    # A value table has no fields; a variable-length field is keyed by its 'N-4' byte range.
+    field_pages = {(r["table"].upper(), f.get("bit_field", f.get("byte_field"))): f["page"]
+                   for r in ref["registers"] if objects for f in r.get("fields", []) if f.get("page")}
     known = load_issues(manifest_path)
     where_re = (rf"({TABLE_RE.pattern}) (.+?)(?: \[(\d+-\d+)\] (.+))?$" if objects
                 else r"([0-9A-Fa-f]+h) (.+?)(?: \[(\d+-\d+)\] (.+))?$")

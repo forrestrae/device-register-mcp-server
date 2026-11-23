@@ -29,7 +29,8 @@ from document_issues import feedback_config, feedback_problems, feedback_rules, 
 from usbif_tables import (  # noqa: E402
     CELL_PADDING, CellLine, Line, _rows, abbreviates, header_cells, header_columns, join_lines,
     looks_like_header, page_lines, paragraphs, parse_cell, parse_description, parse_range, parse_tables,
-    parse_value, split_title, title_page_info, to_data)
+    value_header_columns,
+    parse_equals_value, parse_value, split_title, title_page_info, to_data)
 from validate_registers import Report, check_structure, compare_objects  # noqa: E402
 
 SPEC_FIXTURE = ROOT / "tests" / "fixtures" / "spec_example" / "specification.json"
@@ -183,6 +184,29 @@ def _describe(paras, lo=0, nbits=8):
     return out, problems_found
 
 
+@pytest.mark.parametrize("lines, expected", [
+    (["0 = Unstructured VDM"], ("0", "Unstructured VDM")),
+    (["1b = Enabled."], ("1b", "Enabled.")),
+    (["0 = Unstructured VDM", "and more on a second line"], None),  # only a one-line paragraph
+    (["When Command = 4, the field holds the position."], None),
+    (["Command = 4"], None),                                         # the key must be a value
+    (["0 - Off"], None),                                             # parse_value's form
+])
+def test_parse_equals_value(lines, expected):
+    assert parse_equals_value(lines) == expected
+
+
+def test_equals_value_is_a_value_and_its_prose_stays_description():
+    """Table 6.32 VDM Type: '0 = Unstructured VDM', then a paragraph of prose."""
+    out, found = _describe([["0 = Unstructured VDM"],
+                            ["The VDM Type field Shall be set to zero indicating that this is an",
+                             "Unstructured VDM."]], lo=15, nbits=1)
+    assert out == {"description": "The VDM Type field Shall be set to zero indicating that this is an "
+                                  "Unstructured VDM.",
+                   "values": {"0": "Unstructured VDM"}}
+    assert not found
+
+
 def test_description_values_and_prose():
     out, found = _describe([["Gives the lane count."], ["0b - One lane (x1)"], ["1b - Two lanes (x2)"],
                             ["Set to 0b when unused."]], nbits=1)
@@ -334,7 +358,8 @@ def test_rows_stop_when_the_next_page_has_no_header():
     (((56, "Bit(s)"), (128, "Field"), (272, "Static"), (308, "Description")), "bit"),
     (((56, "Bit(s)"), (128, "Parameter"), (272, "Static"), (308, "Description")), "bit"),
     (((56, "Byte(s)"), (128, "Field"), (149, "Name"), (272, "Static?"), (308, "Description")), "byte"),
-    # No Static column, or one that is not before Description: not a layout that has a static value.
+    # No Static column: read only from three drawn header cells (see the tests that pass cells),
+    # since from the words alone another fourth column would join the name column.
     (((56, "Bit(s)"), (128, "Field"), (308, "Description")), None),
     (((56, "Bit(s)"), (128, "Field"), (149, "Name"), (250, "Applic-"), (308, "Description")), None),
     (((56, "Bit(s)"), (272, "Static"), (308, "Description")), None),
@@ -483,7 +508,7 @@ def test_a_wanted_table_with_an_unrecognised_header_is_a_problem_not_a_missing_t
     objects, found = parse_tables(lines, {"9.2"}, None, titled)
     assert objects == [] and titled == {"9.2"}
     assert found == ["Table 9.2: header row not recognised on page 1: 'Bit(s) Field Description' "
-                     "(a field table needs a Static column before Description)"]
+                     "(a header without a Static column is read only from three drawn header cells)"]
 
 
 def test_a_wanted_table_followed_by_another_layout_is_a_problem():
@@ -538,16 +563,16 @@ def test_an_unreadable_row_is_a_problem_and_does_not_end_the_table():
     lines = [
         _line(1, 100, *BYTE_HEADER),
         _line(1, 113, (56, "3...0"), (128, "Fixed"), (272, "No"), (308, "Four bytes.")),
-        # A variable-length row: no fixed range, Yes/No at the Static column.
-        _line(1, 126, (56, "N...4"), (128, "Manufacturer"), (171, "String"), (272, "No"), (308, "Up to 21 chars.")),
+        # A range-shaped cell that is no range: Yes/No at the Static column marks it a row.
+        _line(1, 126, (56, "M...4"), (128, "Manufacturer"), (171, "String"), (272, "No"), (308, "Up to 21 chars.")),
         _line(1, 135, (308, "More of the same row.")),
         _line(1, 150, (56, "5...4"), (128, "After"), (272, "Yes"), (308, "Still in the table.")),
     ]
     problems: list[str] = []
     rows = _rows(lines, 1, header_columns(lines[0]), "6.66", problems)
     assert [r.range_text for r in rows] == ["3...0", "5...4"]
-    assert problems == ["Table 6.66: first-column cell 'N...4' on page 1 is not a byte range, so its row was "
-                        "not extracted (a variable-length row has no fixed range)"]
+    assert problems == ["Table 6.66: first-column cell 'M...4' on page 1 is not a byte range, so its row was "
+                        "not extracted"]
     # The skipped row's second line did not become part of the row above it.
     assert [c.text for c in rows[0].description] == ["Four bytes."]
 
@@ -605,20 +630,147 @@ def test_a_range_shaped_cell_at_the_column_is_a_row_even_without_a_static_word()
     """A row whose Static cell sits on a later line still starts with its unreadable range."""
     problems: list[str] = []
     lines = [_line(1, 100, *BYTE_HEADER), _line(1, 113, (56, "3...0"), (128, "A"), (272, "Yes")),
-             _line(1, 126, (56, "N...4"), (128, "Manufacturer"), (308, "Up to 21 chars.")),
+             _line(1, 126, (56, "M...4"), (128, "Manufacturer"), (308, "Up to 21 chars.")),
              _line(1, 140, (272, "No"))]
     rows = _rows(lines, 1, header_columns(lines[0]), "6.66", problems)
-    assert len(rows) == 1 and len(problems) == 1 and "'N...4'" in problems[0]
+    assert len(rows) == 1 and len(problems) == 1 and "'M...4'" in problems[0]
     assert rows[0].static == ["Yes"]  # the skipped row's "No" did not join the row above
+
+
+def test_a_range_shaped_cell_centred_in_the_column_is_a_row_even_without_a_static_word():
+    """In a table whose first column is centred (Tables 6.13 to 6.17, 6.32), an unreadable
+    range starts right of the column's edge; it is still a row, and text left of the
+    edge is not."""
+    problems: list[str] = []
+    lines = [_line(1, 100, *BYTE_HEADER), _line(1, 113, (80, "3...0"), (128, "A"), (272, "Yes")),
+             _line(1, 126, (82, "M...4"), (128, "Manufacturer"), (308, "Up to 21 chars.")),
+             _line(1, 140, (272, "No")),
+             _line(1, 150, (80, "5...4"), (128, "After"), (272, "Yes"))]
+    rows = _rows(lines, 1, header_columns(lines[0]), "6.66", problems)
+    assert [r.range_text for r in rows] == ["3...0", "5...4"]
+    assert len(problems) == 1 and "'M...4'" in problems[0]
+    left = [*lines[:2], _line(1, 126, (53.5, "M...4"), (128, "Manufacturer"))]
+    problems.clear()
+    assert len(_rows(left, 1, header_columns(left[0]), "6.66", problems)) == 1 and not problems
 
 
 def test_an_unreadable_row_reaches_parse_tables_problems():
     lines = [_table_title("9.4", "Widget Message"), _line(1, 100, *BYTE_HEADER),
              _line(1, 113, (56, "3...0"), (128, "Fixed"), (272, "No"), (308, "Four bytes.")),
-             _line(1, 126, (56, "N...4"), (128, "Data"), (272, "No"), (308, "Up to 21."))]
+             _line(1, 126, (56, "M...4"), (128, "Data"), (272, "No"), (308, "Up to 21."))]
     (obj,), found = parse_tables(lines, {"9.4"})
     assert obj["width"] == 32 and len(obj["fields"]) == 1
-    assert len(found) == 1 and found[0].startswith("Table 9.4: first-column cell 'N...4' on page 1")
+    assert len(found) == 1 and found[0].startswith("Table 9.4: first-column cell 'M...4' on page 1")
+
+
+# ---- variable-length rows -----------------------------------------------------------
+
+def _variable_table(*extra):
+    return [_table_title("9.4", "Widget Message"), _line(1, 100, *BYTE_HEADER),
+            _line(1, 113, (56, "1...0"), (128, "SVID"), (272, "No"), (308, "Vendor.")),
+            _line(1, 126, (56, "3...2"), (128, "PID"), (272, "No"), (308, "Product.")),
+            _line(1, 139, (56, "N...4"), (128, "Data"), (272, "No"), (308, "Vendor defined field of 0..21 bytes.")),
+            *extra]
+
+
+def test_a_variable_length_row_is_read_as_the_last_field():
+    (obj,), found = parse_tables(_variable_table(), {"9.4"})
+    assert not found
+    assert obj["width"] == 32  # the fixed fields only
+    last = obj["fields"][-1]
+    assert {k: last[k] for k in ("byte_field", "name", "static", "description")} == {
+        "byte_field": "N-4", "name": "Data", "static": False, "description": "Vendor defined field of 0..21 bytes."}
+    assert "bit_field" not in last
+
+
+def test_a_row_after_a_variable_length_row_is_a_problem():
+    (obj,), found = parse_tables(_variable_table(
+        _line(1, 152, (56, "5...4"), (128, "After"), (272, "No"), (308, "Says."))), {"9.4"})
+    assert "Table 9.4: row '5...4' on page 1 follows the variable-length row 'N...4', which must be the last" in found
+
+
+def test_a_variable_length_row_must_start_after_the_fixed_fields():
+    lines = _variable_table()
+    lines[-1] = _line(1, 139, (56, "N...6"), (128, "Data"), (272, "No"), (308, "Says."))
+    _, found = parse_tables(lines, {"9.4"})
+    assert found == ["Table 9.4: variable-length row N-6 starts at byte 6, but the fixed fields end at bit 31"]
+
+
+def test_a_variable_length_cell_in_a_bit_table_is_a_problem():
+    lines = [_table_title("9.4", "Widget Object"), _line(1, 100, *HEADER),
+             _line(1, 113, (56, "31...16"), (128, "Load"), (272, "No"), (308, "Heavy.")),
+             _line(1, 126, (56, "N...4"), (128, "Data"), (272, "No"), (308, "Says."))]
+    _, found = parse_tables(lines, {"9.4"})
+    assert found == ["Table 9.4: first-column cell 'N...4' on page 1 is not a bit range, so its row was not "
+                     "extracted (a variable-length row is read only in a Byte(s) table)"]
+
+
+# ---- a table without a Static column -------------------------------------------------
+
+NO_STATIC_CELLS = [(54, 125.5), (126, 305.5), (306, 558)]
+
+
+def test_a_header_without_static_is_read_from_its_three_cells():
+    cols = header_columns(_header(NO_STATIC_HEADER, NO_STATIC_CELLS))
+    assert cols.unit == "bit" and not cols.has_static and cols.edges == (56, 128, 308)
+    four = [(54, 125.5), (126, 249.5), (250, 305.5), (306, 558)]  # another column the words do not name
+    assert header_columns(_header(((56, "Bit(s)"), (128, "Field"), (252, "Applic-"), (308, "Description")),
+                                  four)) is None
+
+
+def test_a_table_without_static_gives_fields_without_static():
+    lines = [_table_title("9.5", "Widget Pair"), _header(NO_STATIC_HEADER, NO_STATIC_CELLS),
+             _line(1, 113, (60, "B31...16"), (128, "SVID"), (150, "n"), (308, "First.")),
+             _line(1, 126, (60, "B15...0"), (128, "SVID"), (150, "n+1"), (308, "Second.")),
+             _line(2, 100, (54, "Body"), (80, "text."))]
+    (obj,), found = parse_tables(lines, {"9.5"})
+    assert not found
+    assert obj["fields"] == [
+        {"bit_field": "31-16", "name": "SVID n", "description": "First.", "page": 1},
+        {"bit_field": "15-0", "name": "SVID n+1", "description": "Second.", "page": 1}]
+
+
+def test_to_data_puts_a_later_page_after_the_name_without_static():
+    ref = {"document": {}, "registers": [{"name": "W", "table": "9.5", "width": 32, "source_page": 1, "fields": [
+        {"bit_field": "31-0", "name": "SVID", "description": "Says.", "page": 2}]}]}
+    assert list(to_data(ref)["registers"][0]["fields"][0]) == ["bit_field", "name", "source_page", "description"]
+
+
+# ---- value tables ---------------------------------------------------------------------
+
+VALUE_HEADER = ((56, "Widget"), (90, "Speed"), (118, "Field"), (240, "Description"))
+VALUE_CELLS = [(54, 237.5), (238, 558)]
+
+
+def _value_table(*extra):
+    return [_table_title("9.6", "Widget Speed"), _header(VALUE_HEADER, VALUE_CELLS),
+            _line(1, 113, (56, "00b"), (240, "Slow (default) or")),
+            _line(1, 126, (240, "see the status.")),
+            _line(1, 146, (56, "01b"), (240, "Fast:")),
+            _line(1, 166, (258, "1."), (270, "Twice the rate.")),
+            *extra]
+
+
+def test_a_value_header_needs_its_two_cells():
+    cols = value_header_columns(_header(VALUE_HEADER, VALUE_CELLS))
+    assert (cols.unit, cols.edges, cols.key_name) == ("value", (56, 240), "Widget Speed Field")
+    assert value_header_columns(_header(VALUE_HEADER)) is None  # body text may end in "Description"
+    assert value_header_columns(_header(HEADER, [(54, 125.5), (126, 269.5), (270, 305.5), (306, 558)])) is None
+
+
+def test_a_value_table_gives_values_and_no_fields():
+    (obj,), found = parse_tables(_value_table(_line(1, 190, (54, "Body"), (80, "text."))), {"9.6"})
+    assert not found
+    assert obj == {"name": "Widget Speed", "table": "9.6", "source_page": 1, "key_name": "Widget Speed Field",
+                   "values": {"00b": "Slow (default) or see the status.", "01b": "Fast: 1. Twice the rate."}}
+    assert to_data({"document": {}, "registers": [obj]})["registers"] == [obj]
+
+
+def test_a_value_table_row_that_is_no_key_is_a_problem():
+    lines = _value_table(_line(1, 190, (56, "B3"), (240, "Odd.")))
+    lines.insert(-1, _line(1, 180, (300, "No")))  # nothing at the Static column: a value table has none
+    _, found = parse_tables(lines, {"9.6"})
+    assert found == ["Table 9.6: first-column cell 'B3' on page 1 is not a value key, so its row was not extracted"]
 
 
 # ---- validator ----------------------------------------------------------------------
@@ -906,19 +1058,21 @@ USB_PD_PDF = Path(os.environ.get("USB_PD_PDF") or
 
 # (table, rows, width in bits, source page, aliases), in the manifest's order.
 USB_PD_TABLES = [
+    ("6.6", 2, 32, 131, []), ("6.7", 3, 32, 132, []),
     ("6.8", 12, 32, 132, []), ("6.9", 10, 32, 133, []), ("6.10", 5, 32, 134, []),
     ("6.11", 4, 32, 134, []), ("6.12", 4, 32, 135, []),
     ("6.13", 9, 32, 136, []), ("6.14", 8, 32, 137, []), ("6.15", 6, 32, 138, []),
-    ("6.16", 7, 32, 139, []), ("6.17", 6, 32, 140, []),
+    ("6.16", 7, 32, 139, []), ("6.17", 6, 32, 140, []), ("6.18", 0, None, 141, []),
     ("6.19", 10, 32, 142, []), ("6.20", 10, 32, 142, []), ("6.21", 11, 32, 143, []),
-    ("6.22", 11, 32, 143, []),
+    ("6.22", 11, 32, 143, []), ("6.23", 2, 32, 145, []),
     ("6.24", 6, 32, 146, ["BSDO"]), ("6.29", 5, 32, 154, ["SIDO1"]), ("6.30", 5, 32, 154, ["SIDO2"]),
     ("6.32", 3, 32, 156, []),
     ("6.34", 8, 32, 159, []), ("6.38", 1, 32, 162, []), ("6.39", 2, 32, 162, []),
     ("6.40", 15, 32, 163, []), ("6.41", 10, 32, 165, []), ("6.42", 6, 32, 166, []),
-    ("6.43", 13, 32, 166, []), ("6.44", 8, 32, 168, []), ("6.53", 8, 32, 179, []),
-    ("6.59", 17, 200, 185, ["SCEDB"]), ("6.64", 5, 72, 194, ["BCDB"]), ("6.67", 3, 32, 197, ["PPSSDB"]),
-    ("6.70", 18, 192, 199, ["SKEDB"]),
+    ("6.43", 13, 32, 166, []), ("6.44", 8, 32, 168, []), ("6.53", 8, 32, 179, []), ("6.55", 2, 32, 181, []),
+    ("6.59", 17, 200, 185, ["SCEDB"]), ("6.64", 5, 72, 194, ["BCDB"]), ("6.66", 3, 32, 195, []),
+    ("6.67", 3, 32, 197, ["PPSSDB"]), ("6.68", 3, 32, 198, ["CIDB"]),
+    ("6.70", 18, 192, 199, ["SKEDB"]), ("6.73", 2, 16, 204, []),
 ]
 
 needs_pdf = pytest.mark.skipif(not USB_PD_PDF.is_file(), reason="needs the USB PD PDF (gitignored; set USB_PD_PDF)")
@@ -973,7 +1127,7 @@ def test_usb_pd_committed_manifest_validates_cli():
 def test_usb_pd_tables(usb_pd):
     _, ref = usb_pd
     assert not ref["problems"] and not ref["missing"]
-    got = [(o["table"], len(o["fields"]), o["width"], o["source_page"], o.get("aliases", []))
+    got = [(o["table"], len(o.get("fields", [])), o.get("width"), o["source_page"], o.get("aliases", []))
            for o in ref["registers"]]
     assert got == USB_PD_TABLES
 
@@ -1025,7 +1179,7 @@ def test_usb_pd_values(usb_pd):
 def test_usb_pd_values_by_context(usb_pd):
     _, ref = usb_pd
     found = {(o["table"], f["bit_field"]): sorted(f["values_by_context"])
-             for o in ref["registers"] for f in o["fields"] if f.get("values_by_context")}
+             for o in ref["registers"] for f in o.get("fields", []) if f.get("values_by_context")}
     assert found == {
         ("6.24", "11-10"): ["When Battery Present is 1b"],
         ("6.34", "29-27"): ["SOP (UFP)", "SOP' (Cable Plug/VPD)"],
@@ -1036,7 +1190,7 @@ def test_usb_pd_values_by_context(usb_pd):
 @needs_pdf
 def test_usb_pd_subfields(usb_pd):
     _, ref = usb_pd
-    named = {(o["table"], s["bit_field"], s["name"]) for o in ref["registers"] for f in o["fields"]
+    named = {(o["table"], s["bit_field"], s["name"]) for o in ref["registers"] for f in o.get("fields", [])
              for s in f.get("subfields") or [] if s.get("name")}
     assert named == {
         ("6.67", "26-25", "Present Temperature Flag (PTF)"), ("6.67", "27-27", "Operating Mode Flag (OMF)"),
@@ -1045,11 +1199,12 @@ def test_usb_pd_subfields(usb_pd):
     }
     ptf = _usb_pd_field(ref, "6.67", "31-24")["subfields"][1]
     assert ptf["values"]["00b"] == "Not Supported"
-    with_subfields = sorted((o["table"], f["bit_field"]) for o in ref["registers"] for f in o["fields"]
+    with_subfields = sorted((o["table"], f["bit_field"]) for o in ref["registers"] for f in o.get("fields", [])
                             if f.get("subfields"))
     assert with_subfields == [
         ("6.59", "103-96"), ("6.59", "111-104"), ("6.59", "127-112"), ("6.59", "175-168"),
         ("6.59", "183-176"), ("6.59", "87-80"), ("6.64", "71-64"), ("6.67", "31-24"),
+        ("6.68", "15-0"),  # Country Code: the two characters, "Bits 7..0:" and "Bits 15..8:" (page 198)
         ("6.70", "111-96"), ("6.70", "119-112"), ("6.70", "135-128"), ("6.70", "95-88"),
     ]
 
@@ -1111,7 +1266,8 @@ def test_usb_pd_discover(usb_pd, monkeypatch):
 @needs_pdf
 def test_usb_pd_field_pages(usb_pd):
     _, ref = usb_pd
-    pages = {(o["table"], f["bit_field"]): f["page"] for o in ref["registers"] for f in o["fields"]}
+    pages = {(o["table"], f.get("bit_field", f.get("byte_field"))): f["page"]
+             for o in ref["registers"] for f in o.get("fields", [])}
     assert pages[("6.59", "15-0")] == 185 and pages[("6.59", "127-112")] == 186 and pages[("6.59", "199-192")] == 187
     assert pages[("6.34", "26-26")] == 160 and pages[("6.40", "2-0")] == 165
 
@@ -1120,7 +1276,7 @@ def test_usb_pd_field_pages(usb_pd):
 def test_usb_pd_hyphen_joins(usb_pd):
     _, ref = usb_pd
     joins = ref["hyphen_joins"]
-    assert len(joins) == 47
+    assert len(joins) == 52
     assert {"table": "6.38", "bits": "31-0", "page": 162, "split": "ven-|dor.", "word": "vendor"} in joins
     assert {j["word"] for j in joins} >= {"EPR_Source_Capabilities", "rounded-up", "milliseconds"}
 
@@ -1141,11 +1297,11 @@ def test_usb_pd_extract_cli(usb_pd, tmp_path):
     out = tmp_path / "out.json"
     result = _run("tools/extract_registers.py", str(USB_PD_PDF), "--manifest", str(manifest), "-o", str(out))
     assert result.returncode == 0, result.stderr
-    assert "47 line-wrap hyphen(s) dropped" in result.stderr
+    assert "52 line-wrap hyphen(s) dropped" in result.stderr
     assert "hyphen join: Table 6.38 [31-0] p.162: ven-|dor. -> vendor" in result.stderr
     data = json.loads(out.read_text())
     assert set(data) == {"document", "registers"}
-    assert all("page" not in f for o in data["registers"] for f in o["fields"])
+    assert all("page" not in f for o in data["registers"] for f in o.get("fields", []))
 
 
 # ---- tables whose header words are centred in their cells (needs the USB PD PDF) ---------
@@ -1229,9 +1385,10 @@ def test_usb_pd_unstructured_vdm_header(usb_pd):
     assert _bits_names_static(ref, "6.32") == [
         ("31-16", "Vendor ID (VID)", True), ("15-15", "VDM Type", True),
         ("14-0", "Available for Vendor Use", False)]
-    # "0 = Unstructured VDM" is written with an equals sign, so it stays in the description.
+    # "0 = Unstructured VDM" is written with an equals sign, as a paragraph of its own.
     vdm_type = _usb_pd_field(ref, "6.32", "15-15")
-    assert "values" not in vdm_type and vdm_type["description"].startswith("0 = Unstructured VDM")
+    assert vdm_type["values"] == {"0": "Unstructured VDM"}
+    assert vdm_type["description"].startswith("The VDM Type field Shall be set to zero")
     assert vdm_type["description"].endswith("an Unstructured VDM.")  # "Un-" + "structured" joined
 
 
@@ -1284,8 +1441,11 @@ def test_header_with_field_in_place_of_field_name_is_read(usb_pd):
 # not in the committed manifest or data; a temp manifest names them. Chapter 6 sits on pages
 # 130-210, which keeps each extraction to about a second.
 
-OTHER_TABLES = ["6.55", "6.66"]
+# A table in the document this parser cannot read: Table 6.74 has six columns (Parameter
+# Name, Min, Nom, Max, Unit, Description), neither a field table nor a value table.
+OTHER_TABLES = ["6.74"]
 OTHER_PAGES = (130, 210)
+OTHER_PROBLEM = "Table 6.74: header row not recognised on page 205"
 
 
 @pytest.fixture(scope="module")
@@ -1303,29 +1463,47 @@ def other_tables(tmp_path_factory):
     return path, extract(USB_PD_PDF, OTHER_TABLES, "USB_PD", OTHER_PAGES)
 
 
-def _other_problems(ref, table):
-    return [p for p in ref["problems"] if p.startswith(f"Table {table}:")]
+@needs_pdf
+def test_an_unreadable_header_is_reported_apart_from_a_missing_table(other_tables):
+    _, ref = other_tables
+    assert ref["problems"] == [f"{OTHER_PROBLEM}: 'Parameter Name Min Nom Max Unit Description'"]
+    assert ref["unreadable"] == ["6.74"] and not ref["missing"] and not ref["registers"]
 
 
 @needs_pdf
-def test_variable_length_row_is_a_problem_not_the_end_of_the_table(other_tables):
-    _, ref = other_tables
-    assert _other_problems(ref, "6.66") == [
-        "Table 6.66: first-column cell 'N...4' on page 195 is not a byte range, so its row was not "
-        "extracted (a variable-length row has no fixed range)"]
-    obj = _obj(ref, "6.66")
-    assert [f["name"] for f in obj["fields"]] == ["VID", "PID"]
-    assert "6.66" not in ref["missing"] + ref["unreadable"]
+def test_usb_pd_variable_length_rows(usb_pd):
+    """Tables 6.66, 6.68, and 6.73 end in a row whose range runs to the end of the message
+    (pages 195, 198, 204); the width is that of the fixed fields before it."""
+    _, ref = usb_pd
+    lasts = {t: _obj(ref, t)["fields"][-1] for t in ("6.66", "6.68", "6.73")}
+    assert {t: (f["byte_field"], f["name"], f["static"], "bit_field" in f) for t, f in lasts.items()} == {
+        "6.66": ("N-4", "Manufacturer String", False, False),
+        "6.68": ("N-4", "Country Specific Data", False, False),
+        "6.73": ("N-2", "Vendor Defined Data", False, False)}
+    assert {t: _obj(ref, t)["width"] for t in lasts} == {"6.66": 32, "6.68": 32, "6.73": 16}
+    assert lasts["6.73"]["description"] == "Vendor defined field of 0..258 bytes."
 
 
 @needs_pdf
-def test_header_without_static_is_reported_apart_from_a_missing_table(other_tables):
-    _, ref = other_tables
-    assert _other_problems(ref, "6.55") == [
-        "Table 6.55: header row not recognised on page 181: 'Bit(s) Field Description' "
-        "(a field table needs a Static column before Description)"]
-    assert "6.55" in ref["unreadable"] and "6.55" not in ref["missing"]
-    assert not any(o["table"] == "6.55" for o in ref["registers"])
+def test_usb_pd_table_without_a_static_column(usb_pd):
+    """Table 6.55 (page 181) has Bit(s), Field, and Description, with B-prefixed ranges."""
+    _, ref = usb_pd
+    fields = _obj(ref, "6.55")["fields"]
+    assert [(f["bit_field"], f["name"], "static" in f) for f in fields] == [
+        ("31-16", "SVID n", False), ("15-0", "SVID n+1", False)]
+
+
+@needs_pdf
+def test_usb_pd_value_table(usb_pd):
+    """Table 6.18 PDO Peak Current (page 141): a key column and Description, no bits."""
+    _, ref = usb_pd
+    obj = _obj(ref, "6.18")
+    assert "fields" not in obj and "width" not in obj
+    assert obj["key_name"] == "PDO Peak Current Field"
+    assert list(obj["values"]) == ["00b", "01b", "10b", "11b"]
+    assert obj["values"]["01b"].startswith("Overload Capabilities: 1. Peak current equals 150% IoC for 1ms")
+    assert obj["values"]["11b"].endswith("3. Peak current equals 150% IoC for 10ms @ 50% duty cycle "
+                                         "(low current equals 50% IoC for 10ms).")
 
 
 @needs_pdf
@@ -1335,8 +1513,7 @@ def test_extract_cli_exits_1_for_unreadable_tables(other_tables, tmp_path):
     result = _run("tools/extract_registers.py", str(USB_PD_PDF), "--manifest", str(manifest), "-o", str(out),
                   "--pages", "130-210")
     assert result.returncode == 1
-    assert "problem: Table 6.66: first-column cell 'N...4' on page 195" in result.stderr
-    assert "problem: Table 6.55: header row not recognised on page 181" in result.stderr
+    assert f"problem: {OTHER_PROBLEM}" in result.stderr
     assert "not found:" not in result.stderr
 
 
@@ -1350,8 +1527,7 @@ def test_validator_does_not_pass_or_blame_the_document_for_unreadable_tables(oth
                   "--pages", "130-210")
     assert result.returncode == 1, result.stdout
     assert "same in source document" not in result.stdout
-    assert "the PDF table did not parse cleanly: Table 6.66: first-column cell 'N...4'" in result.stdout
-    assert "the PDF table did not parse cleanly: Table 6.55: header row not recognised" in result.stdout
+    assert f"the PDF table did not parse cleanly: {OTHER_PROBLEM}" in result.stdout
     assert "not found in the PDF" not in result.stdout  # the title is found; the table is unreadable
 
 
@@ -1361,5 +1537,5 @@ def test_discover_reports_extractor_problems_and_exits_1(other_tables):
     result = _run("tools/document_issues.py", "discover", str(manifest), "--pdf", str(USB_PD_PDF))
     assert result.returncode == 1
     assert "No unrecorded structural issues" not in result.stdout
-    assert "problem: Table 6.66" in result.stderr and "problem: Table 6.55" in result.stderr
+    assert f"problem: {OTHER_PROBLEM}" in result.stderr
     assert result.stdout.strip() == ""  # no issue is drafted from a partial extraction

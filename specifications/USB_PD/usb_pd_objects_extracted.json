@@ -8,6 +8,65 @@
   },
   "registers": [
     {
+      "name": "PDO Format",
+      "table": "6.6",
+      "width": 32,
+      "source_page": 131,
+      "fields": [
+        {
+          "bit_field": "31-30",
+          "name": "PDO Type",
+          "static": false,
+          "values": {
+            "00b": "Fixed Voltage",
+            "01b": "Battery",
+            "10b": "Variable (non-Battery)",
+            "11b": "Augmented PDO (APDO)"
+          }
+        },
+        {
+          "bit_field": "29-0",
+          "name": "PDO Specific",
+          "static": false,
+          "description": "This field is described by the PDOs in the following sections."
+        }
+      ]
+    },
+    {
+      "name": "Augmented PDO Format",
+      "table": "6.7",
+      "width": 32,
+      "source_page": 132,
+      "fields": [
+        {
+          "bit_field": "31-30",
+          "name": "PDO Type",
+          "static": true,
+          "description": "Other values are used to describe other PDOs.",
+          "values": {
+            "11b": "Augmented PDO (APDO)"
+          }
+        },
+        {
+          "bit_field": "29-28",
+          "name": "APDO Type",
+          "static": false,
+          "values": {
+            "00b": "PPS",
+            "01b": "EPR AVS",
+            "10b": "SPR AVS",
+            "11b": "Invalid, receiver Should consider this Power Data Object as Invalid."
+          }
+        },
+        {
+          "bit_field": "27-0",
+          "name": "APDO Data",
+          "static": false,
+          "description": "Specific Power Capabilities are described by the APDOs in the following sections."
+        }
+      ]
+    },
+    {
       "name": "Fixed 5V Source PDO Format",
       "table": "6.8",
       "width": 32,
@@ -676,6 +735,18 @@
       ]
     },
     {
+      "name": "PDO Peak Current",
+      "table": "6.18",
+      "source_page": 141,
+      "key_name": "PDO Peak Current Field",
+      "values": {
+        "00b": "Peak current equals IoC (default) or look at the Source_Capabilities_Extended Message (send Get_Source_Cap_Extended Message).",
+        "01b": "Overload Capabilities: 1. Peak current equals 150% IoC for 1ms @ 5% duty cycle (low current equals 97% IoC for 19ms). 2. Peak current equals 125% IoC for 2ms @ 10% duty cycle (low current equals 97% IoC for 18ms). 3. Peak current equals 110% IoC for 10ms @ 50% duty cycle (low current equals 90% IoC for 10ms).",
+        "10b": "Overload Capabilities: 1. Peak current equals 200% IoC for 1ms @ 5% duty cycle (low current equals 95% IoC for 19ms). 2. Peak current equals 150% IoC for 2ms @ 10% duty cycle (low current equals 94% IoC for 18ms). 3. Peak current equals 125% IoC for 10ms @ 50% duty cycle (low current equals 75% IoC for 10ms).",
+        "11b": "Overload Capabilities: 1. Peak current equals 200% IoC for 1ms @ 5% duty cycle (low current equals 95% IoC for 19ms). 2. Peak current equals 175% IoC for 2ms @ 10% duty cycle (low current equals 92% IoC for 18ms). 3. Peak current equals 150% IoC for 10ms @ 50% duty cycle (low current equals 50% IoC for 10ms)."
+      }
+    },
+    {
       "name": "Fixed and Variable RDO",
       "table": "6.19",
       "width": 32,
@@ -961,6 +1032,32 @@
       ]
     },
     {
+      "name": "BIST Modes",
+      "table": "6.23",
+      "width": 32,
+      "source_page": 145,
+      "fields": [
+        {
+          "bit_field": "31-28",
+          "name": "BIST Test Mode",
+          "static": false,
+          "description": "All other values are Invalid; receiver Shall ignore this Message.",
+          "values": {
+            "0101b": "BIST Carrier Mode",
+            "1000b": "BIST Test Data",
+            "1001b": "Deprecated, BIST Shared Test Mode Entry.",
+            "1010b": "Deprecated, BIST Shared Test Mode Exit."
+          }
+        },
+        {
+          "bit_field": "27-0",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        }
+      ]
+    },
+    {
       "name": "Battery Status Data Object",
       "table": "6.24",
       "width": 32,
@@ -1134,7 +1231,10 @@
           "bit_field": "15-15",
           "name": "VDM Type",
           "static": true,
-          "description": "0 = Unstructured VDM The VDM Type field Shall be set to zero indicating that this is an Unstructured VDM."
+          "description": "The VDM Type field Shall be set to zero indicating that this is an Unstructured VDM.",
+          "values": {
+            "0": "Unstructured VDM"
+          }
         },
         {
           "bit_field": "14-0",
@@ -1869,6 +1969,24 @@
       ]
     },
     {
+      "name": "Discover SVIDs Responder VDO",
+      "table": "6.55",
+      "width": 32,
+      "source_page": 181,
+      "fields": [
+        {
+          "bit_field": "31-16",
+          "name": "SVID n",
+          "description": "16-bit unsigned integer, assigned by the USB-IF or 0000h if this is the last VDO and the Responder supports an even number of SVIDs."
+        },
+        {
+          "bit_field": "15-0",
+          "name": "SVID n+1",
+          "description": "16-bit unsigned integer, assigned by the USB-IF or 0000h if this is the last VDO and the Responder supports an odd or even number of SVIDs."
+        }
+      ]
+    },
+    {
       "name": "Source Capabilities Extended Data Block",
       "table": "6.59",
       "width": 200,
@@ -2212,6 +2330,34 @@
       ]
     },
     {
+      "name": "Manufacturer_Info Message",
+      "table": "6.66",
+      "width": 32,
+      "source_page": 195,
+      "fields": [
+        {
+          "bit_field": "15-0",
+          "byte_field": "1-0",
+          "name": "VID",
+          "static": false,
+          "description": "Vendor ID associated with the Battery manufacturer (see Section 6.1.5)"
+        },
+        {
+          "bit_field": "31-16",
+          "byte_field": "3-2",
+          "name": "PID",
+          "static": false,
+          "description": "Product ID (See Section 6.1.5)"
+        },
+        {
+          "byte_field": "N-4",
+          "name": "Manufacturer String",
+          "static": false,
+          "description": "Vendor defined null terminated string of 0..21 characters. If the Manufacturer Info Target field or Manufacturer Info Ref field in the Get_Manufacturer_Info Message is unrecognized the field Shall return a null terminated ASCII text string \"Not Supported\"."
+        }
+      ]
+    },
+    {
       "name": "PPS Status Data Block",
       "table": "6.67",
       "width": 32,
@@ -2276,6 +2422,46 @@
               "description": "Reserved, receiver Shall ignore these bits"
             }
           ]
+        }
+      ]
+    },
+    {
+      "name": "Country Info Data Block",
+      "table": "6.68",
+      "width": 32,
+      "source_page": 198,
+      "aliases": [
+        "CIDB"
+      ],
+      "fields": [
+        {
+          "bit_field": "15-0",
+          "byte_field": "1-0",
+          "name": "Country Code",
+          "static": false,
+          "subfields": [
+            {
+              "bit_field": "7-0",
+              "description": "First character of the Alpha-2 Country Code received in the corresponding Get_Country_Info Message"
+            },
+            {
+              "bit_field": "15-8",
+              "description": "Second character of the Alpha-2 Country Code received in the corresponding Get_Country_Info Message."
+            }
+          ]
+        },
+        {
+          "bit_field": "31-16",
+          "byte_field": "3-2",
+          "name": "Reserved",
+          "static": true,
+          "description": "Reserved, receiver Shall ignore this field."
+        },
+        {
+          "byte_field": "N-4",
+          "name": "Country Specific Data",
+          "static": false,
+          "description": "1..22 bytes of content defined by and formatted in a manner determined by an official agency of the country indicated in the Country Code field. If the Country Code field in the Get_Country_Info Message is unrecognized then Country Specific Data field Shall return the null terminated ASCII text string \"Unsupported Code\"."
         }
       ]
     },
@@ -2536,6 +2722,27 @@
             "0..240": "Maximum PDP of the Port operating in EPR Mode, in watts",
             "241..255": "Invalid, receiver Shall ignore this field."
           }
+        }
+      ]
+    },
+    {
+      "name": "Vendor_Defined_Extended Message",
+      "table": "6.73",
+      "width": 16,
+      "source_page": 204,
+      "fields": [
+        {
+          "bit_field": "15-0",
+          "byte_field": "1-0",
+          "name": "SVID",
+          "static": false,
+          "description": "Standard/Vendor ID (assigned by the USB-IF)."
+        },
+        {
+          "byte_field": "N-2",
+          "name": "Vendor Defined Data",
+          "static": false,
+          "description": "Vendor defined field of 0..258 bytes."
         }
       ]
     }

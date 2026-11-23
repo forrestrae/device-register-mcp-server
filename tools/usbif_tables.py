@@ -41,7 +41,9 @@ lines of one paragraph sit about 9.6 pt apart, paragraphs and list items about
 
 A description cell becomes:
   values             lines "<key> - <meaning>", keys in the specification's
-                     notation (000b, xx1b, FFFFh, 26, ranges normalized to A..B)
+                     notation (000b, xx1b, FFFFh, 26, ranges normalized to A..B),
+                     and a one-line paragraph "<key> = <meaning>" ("0 = Unstructured
+                     VDM")
   values_by_context  value lists under two or more one-line headings that end
                      in a colon ("SOP (UFP):"), keyed by the heading text
   subfields          sub-byte fields headed "Bits 1..0:" or "Bit 2:", with bit
@@ -99,9 +101,14 @@ DATE_RE = re.compile(r"\b(" + "|".join(MONTHS) + r")\s+(\d{1,2}),\s*(\d{4})\b", 
 RANGE_RE = re.compile(r"(\d+)(?:\s*\.{2,3}\s*(\d+))?")
 # A value key: binary (000b), binary mask (xx1b), hex (FFFFh), or decimal (26).
 KEY = r"(?:[01x]+b|[0-9A-F]+h|\d+)"
+KEY_RE = re.compile(KEY)
 # "<key> - <meaning>", where the key may be a range: "110b...111b", "10b..11b",
 # "0..25", or "0000h-FFFEh" (a hyphen range has no spaces around the hyphen).
 VALUE_RE = re.compile(rf"({KEY})(?:\s*\.{{2,3}}\s*({KEY})|-({KEY}))?\s+[-–]\s+(\S.*)")
+# "<key> = <meaning>", a single value written with an equals sign: "0 = Unstructured
+# VDM" (Table 6.32). Read only as a one-line paragraph of its own, because prose
+# also uses "=" ("When Command = 4, ...").
+EQUALS_VALUE_RE = re.compile(rf"({KEY})\s+=\s+(\S.*)")
 # "Bits 1..0:" or "Bit 2:", optionally followed by the sub-field's name.
 SUBFIELD_RE = re.compile(r"Bits?\s+(\d+)(?:\s*\.{2,3}\s*(\d+))?\s*:\s*(.*)")
 # A name after a sub-field heading: words and brackets, no sentence punctuation.
@@ -180,6 +187,15 @@ def parse_value(text: str) -> tuple[str, str] | None:
         return None
     low, high = m.group(1), m.group(2) or m.group(3)
     return (f"{low}..{high}" if high else low), m.group(4).strip()
+
+
+def parse_equals_value(lines: list[str]) -> tuple[str, str] | None:
+    """A one-line paragraph '0 = Unstructured VDM' -> ('0', 'Unstructured VDM'); None
+    for any other paragraph, including one with more lines."""
+    if len(lines) != 1:
+        return None
+    m = EQUALS_VALUE_RE.fullmatch(lines[0].strip())
+    return (m.group(1), m.group(2).strip()) if m else None
 
 
 def abbreviates(abbreviation: str, words: list[str]) -> bool:
@@ -340,7 +356,8 @@ def page_lines(page: Any, pno: int) -> list[Line]:
     for line in lines:
         line.words.sort(key=lambda w: w["x0"])
     lines = [line for line in lines if HEADER_BOTTOM <= line.top < FOOTER_TOP]
-    headers = [line for line in lines if looks_like_header(line)]
+    headers = [line for line in lines
+               if looks_like_header(line) or (len(line.words) >= 2 and line.words[-1]["text"] == "Description")]
     if headers:
         rects = page.rects
         for line in headers:
@@ -350,16 +367,28 @@ def page_lines(page: Any, pno: int) -> list[Line]:
 
 @dataclass
 class Columns:
-    unit: str  # "bit" or "byte"
-    # Where left-aligned text starts in Bit(s)/Byte(s), Field Name, Static, Description.
-    edges: tuple[float, float, float, float]
+    # "bit" or "byte" for a field table; "value" for a value table, whose first
+    # column holds value keys ('00b') and whose rows have no bits (Table 6.18).
+    unit: str
+    # Where left-aligned text starts in each column, left to right: Bit(s)/Byte(s),
+    # Field Name, Static, Description; without Static for a field table that has
+    # no Static column (Table 6.55); the key and Description for a value table.
+    edges: tuple[float, ...]
+    # A value table's first column heading ('PDO Peak Current Field').
+    key_name: str = ""
+
+    @property
+    def has_static(self) -> bool:
+        return len(self.edges) == 4
 
     def split(self, line: Line) -> list[str]:
-        """The line's text in each of the four columns."""
+        """The line's text in four cells, first column, name, Static, Description;
+        a column the table does not have stays empty."""
+        roles = {4: (0, 1, 2, 3), 3: (0, 1, 3), 2: (0, 3)}[len(self.edges)]
         cells = [""] * 4
         for w in line.words:
             col = max((i for i, e in enumerate(self.edges) if w["x0"] >= e - COLUMN_SLACK), default=0)
-            cells[col] = (cells[col] + " " + w["text"]).strip()
+            cells[roles[col]] = (cells[roles[col]] + " " + w["text"]).strip()
         return cells
 
 
@@ -377,37 +406,62 @@ def looks_like_header(line: Line) -> bool:
 def header_columns(line: Line) -> Columns | None:
     """Column positions from a field table's header row, recognised by role.
 
-    The first word is Bit(s) or Byte(s), the last is Description, and the word
-    before it is Static or Static?. The words between the first and the Static
-    column are the name column's header (Field Name, Field, Parameter). None
-    for any other row, including a header row with no Static column ('Bit(s)
-    Field Description'), whose rows would have no static value to record.
+    The first word is Bit(s) or Byte(s) and the last is Description. When the
+    word before Description is Static or Static?, the table has a Static
+    column, and the words between the first and Static are the name column's
+    header (Field Name, Field, Parameter). Otherwise the table has no Static
+    column ('Bit(s) Field Description', Table 6.55), and the row is read only
+    when the page draws exactly three header cells, one holding each of the
+    unit, the name column's first word, and Description: from the words alone,
+    a fourth column of another kind would be taken for part of the name column.
+    None for any other row.
 
     Each column starts CELL_PADDING right of the left edge of its header cell
     (line.cells), which holds whether the header word is left-aligned or
-    centred in the cell. When the line has no cells, or the four columns'
-    first words do not sit in four different cells, each column starts at its
-    first word, which is right only for left-aligned header words.
+    centred in the cell. When a header with a Static column has no cells, or its
+    columns' first words do not sit in different cells, each column starts at
+    its first word, which is right only for left-aligned header words.
     """
     if not looks_like_header(line):
         return None
     words = [w["text"] for w in line.words]
-    if len(words) < 4 or words[-2] not in STATIC_HEADERS:
-        return None
     x = [w["x0"] for w in line.words]
-    starts = (x[0], x[1], x[-2], x[-1])
-    return Columns(UNIT_HEADERS[words[0]], _cell_edges(line.cells, starts) or starts)
-
-
-def _cell_edges(cells: list[tuple[float, float]],
-                starts: tuple[float, float, float, float]) -> tuple[float, float, float, float] | None:
-    """Column edges from the header cells that hold the columns' first words (at
-    the x in starts), or None when the words do not sit in four different cells."""
-    held = [next((c for c in cells if c[0] <= x < c[1]), None) for x in starts]
-    if None in held or len(set(held)) != 4:
+    if len(words) >= 4 and words[-2] in STATIC_HEADERS:
+        starts = (x[0], x[1], x[-2], x[-1])
+        return Columns(UNIT_HEADERS[words[0]], _cell_edges(line.cells, starts) or starts)
+    if len(line.cells) != 3:
         return None
-    left = [c[0] + CELL_PADDING for c in held]
-    return (left[0], left[1], left[2], left[3])
+    edges = _cell_edges(line.cells, (x[0], x[1], x[-1]))
+    return Columns(UNIT_HEADERS[words[0]], edges) if edges else None
+
+
+def value_header_columns(line: Line) -> Columns | None:
+    """Column positions from a value table's header row: two header cells, a key
+    column ('PDO Peak Current Field') and Description, and nothing that reads as
+    a field table's header (Table 6.18). The page must draw the two cells, which
+    tells the row apart from body text that ends in the word Description."""
+    words = [w["text"] for w in line.words]
+    if len(words) < 2 or words[-1] != "Description" or words[0] in UNIT_HEADERS or len(line.cells) != 2:
+        return None
+    edges = _cell_edges(line.cells, (line.words[0]["x0"], line.words[-1]["x0"]))
+    if edges is None:
+        return None
+    key_name = " ".join(w["text"] for w in line.words[:-1])
+    return Columns("value", edges, key_name)
+
+
+def table_columns(line: Line) -> Columns | None:
+    """header_columns or value_header_columns: the columns of any table this parser reads."""
+    return header_columns(line) or value_header_columns(line)
+
+
+def _cell_edges(cells: list[tuple[float, float]], starts: tuple[float, ...]) -> tuple[float, ...] | None:
+    """Column edges from the header cells that hold the columns' first words (at
+    the x in starts), or None when the words do not sit in as many different cells."""
+    held = [next((c for c in cells if c[0] <= x < c[1]), None) for x in starts]
+    if None in held or len(set(held)) != len(starts):
+        return None
+    return tuple(c[0] + CELL_PADDING for c in held)
 
 
 # ---- description cells ------------------------------------------------------------
@@ -479,7 +533,7 @@ class _Context:
     values: dict[str, str] = field(default_factory=dict)
 
 
-def parse_description(paras: list[list[str]], lo: int, nbits: int, where: str,
+def parse_description(paras: list[list[str]], lo: int, nbits: int | None, where: str,
                       problems: list[str], joins: list[dict[str, str]] | None = None) -> dict[str, Any]:
     """Split a description cell into description, values, values_by_context, and subfields.
 
@@ -526,13 +580,13 @@ def parse_description(paras: list[list[str]], lo: int, nbits: int, where: str,
 
     for lines in paras:
         text = join_lines(lines, joins)
-        value = parse_value(text)
+        value = parse_value(text) or parse_equals_value(lines)
         head = SUBFIELD_RE.fullmatch(text)
         if head:
             close_context()
             rhi = int(head.group(1))
             rlo = int(head.group(2)) if head.group(2) is not None else rhi
-            if rhi < rlo or rhi >= nbits:
+            if rhi < rlo or (nbits is not None and rhi >= nbits):
                 problems.append(f"{where}: subfield bits {rhi}..{rlo} do not fit the {nbits}-bit field")
             sub = _Subfield(f"{lo + rhi}-{lo + rlo}")
             subfields.append(sub)
@@ -603,12 +657,25 @@ class Row:
 # A word reading Yes or No whose left edge is this close to the Static column's
 # marks a table row; running text does not line up with the columns.
 STATIC_ALIGNMENT = 2.0
-# A first cell that sits this close to the first column's edge is aligned with
-# the column, as a row's range is; body text starts 2.2 pt further left.
+# A first cell that starts no more than this left of the first column's edge
+# lies in the column, as a row's range does; body text starts 2.2 pt further
+# left. A range centred in its cell (Tables 6.13 to 6.17, 6.32) starts right of
+# the edge, anywhere before the second column.
 FIRST_CELL_ALIGNMENT = 1.0
 # The shape of a range that is not a range: one token with a letter and digits
 # around the dots ('N...4', 'B3...0') or a letter and a number ('B19').
 RANGE_SHAPE_RE = re.compile(r"[A-Za-z]{1,2}\d*\.{2,3}\d+|\d+\.{2,3}[A-Za-z]{1,2}|[A-Za-z]{1,2}\d+")
+
+
+# A variable-length row's first cell in a Byte(s) column: 'N...4' is byte 4 to the
+# end of the message (Tables 6.66, 6.68, 6.73).
+VARIABLE_CELL_RE = re.compile(r"N\s*\.{2,3}\s*(\d+)")
+
+
+def variable_cell(text: str, unit: str) -> int | None:
+    """The first byte of a variable-length row ('N...4' -> 4) in a Byte(s) column, else None."""
+    m = VARIABLE_CELL_RE.fullmatch(text.strip()) if unit == "byte" else None
+    return int(m.group(1)) if m else None
 
 
 def _is_unreadable_row(line: Line, first: str, cols: Columns) -> bool:
@@ -617,13 +684,15 @@ def _is_unreadable_row(line: Line, first: str, cols: Columns) -> bool:
     Body text, a footnote, and a heading are not rows, and the table ends at
     them. A row is told apart by what text does not have: a Yes or No word at
     the Static column (every row has one, usually on its first line), or a
-    first cell that is one token shaped like a range and aligned with the
-    column (for a row whose Static cell sits on a later line).
+    first cell that is one token shaped like a range and lies in the first
+    column, at its edge or centred in it (for a row whose Static cell sits on a
+    later line).
     """
-    if any(w["text"] in ("Yes", "No") and abs(w["x0"] - cols.edges[2]) <= STATIC_ALIGNMENT
-           for w in line.words):
+    if cols.has_static and any(w["text"] in ("Yes", "No") and abs(w["x0"] - cols.edges[2]) <= STATIC_ALIGNMENT
+                               for w in line.words):
         return True
-    return (abs(line.x0 - cols.edges[0]) <= FIRST_CELL_ALIGNMENT and RANGE_SHAPE_RE.fullmatch(first) is not None)
+    in_column = cols.edges[0] - FIRST_CELL_ALIGNMENT <= line.x0 < cols.edges[1] - COLUMN_SLACK
+    return in_column and RANGE_SHAPE_RE.fullmatch(first) is not None
 
 
 def _rows(lines: list[Line], start: int, cols: Columns, table: str = "?",
@@ -635,11 +704,13 @@ def _rows(lines: list[Line], start: int, cols: Columns, table: str = "?",
     no sign of being a row (body text, a footnote, a heading; see
     _is_unreadable_row), or a page that does not open with the header row again.
 
-    A line whose first cell is not a range but that is a row anyway cannot be
-    read ('N...4', a variable-length row; 'B3...0' in a Byte(s) table). It is not returned;
-    problems, when given, gets one entry naming the table, page, and cell,
-    and the row's own continuation lines are set aside so they do not join the
-    row above.
+    A variable-length row ('N...4' in a Byte(s) table) is read, and is the
+    table's last row: a row after it is a problem. In a value table the first
+    cell is a value key ('00b'). A line whose first cell is none of these but
+    that is a row anyway cannot be read ('B3...0' in a Byte(s) table). It is not
+    returned; problems, when given, gets one entry naming the table, page, and
+    cell, and the row's own continuation lines are set aside so they do not join
+    the row above.
     """
     rows: list[Row] = []
     current: Row | None = None
@@ -648,27 +719,34 @@ def _rows(lines: list[Line], start: int, cols: Columns, table: str = "?",
         if line.page != page:
             # The table continues only onto the next page, and only if that page
             # opens with the header row again.
-            again = header_columns(line)
+            again = table_columns(line)
             if line.page != page + 1 or again is None or again.unit != cols.unit:
                 break
             page, cols = line.page, again
             continue
-        if header_columns(line) is not None:
+        if table_columns(line) is not None:
             continue
         if line.x0 < cols.edges[0] - COLUMN_SLACK:
             break  # section heading, table title, or note at the left margin
         first, name, static, desc = cols.split(line)
         if first:
-            if parse_cell(first, cols.unit) is None:
+            readable = (KEY_RE.fullmatch(first) is not None if cols.unit == "value"
+                        else parse_cell(first, cols.unit) is not None or variable_cell(first, cols.unit) is not None)
+            if not readable:
                 if not _is_unreadable_row(line, first, cols):
                     break  # body text or a footnote under the table
                 if problems is not None:
                     problems.append(
                         f"Table {table}: first-column cell {first!r} on page {line.page} is not a "
-                        f"{cols.unit} range, so its row was not extracted"
-                        + (" (a variable-length row has no fixed range)" if re.search(r"[A-Za-z]\.{2,3}\d", first) else ""))
+                        + ("value key" if cols.unit == "value" else f"{cols.unit} range")
+                        + ", so its row was not extracted"
+                        + (" (a variable-length row is read only in a Byte(s) table)"
+                           if VARIABLE_CELL_RE.fullmatch(first) else ""))
                 current = Row(first, line.page)  # unreadable: collects its lines, is not returned
             else:
+                if rows and variable_cell(rows[-1].range_text, cols.unit) is not None and problems is not None:
+                    problems.append(f"Table {table}: row {first!r} on page {line.page} follows the "
+                                    f"variable-length row {rows[-1].range_text!r}, which must be the last")
                 current = Row(first, line.page)
                 rows.append(current)
         elif current is None:
@@ -682,34 +760,65 @@ def _rows(lines: list[Line], start: int, cols: Columns, table: str = "?",
     return rows
 
 
-def _field(row: Row, unit: str, table: str, problems: list[str],
+def _field(row: Row, cols: Columns, table: str, problems: list[str],
            joins: list[dict[str, Any]]) -> dict[str, Any] | None:
     """A field from one table row. Its "page" is where the row starts; to_data()
-    keeps it as "source_page" only when it is not the table's first page."""
+    keeps it as "source_page" only when it is not the table's first page.
+
+    A variable-length row ('N...4') has a byte_field 'N-4' and no bit_field,
+    since its length is not fixed. A table without a Static column gives fields
+    without "static"."""
     where = f"Table {table}"
-    hi, lo = parse_cell(row.range_text, unit)
-    if hi < lo:
-        problems.append(f"{where}: range {row.range_text} runs low to high")
-        return None
+    unit = cols.unit
     fld: dict[str, Any] = {}
-    if unit == "byte":
-        fld["bit_field"] = f"{8 * hi + 7}-{8 * lo}"
-        fld["byte_field"] = f"{hi}-{lo}"
-        blo, nbits = 8 * lo, 8 * (hi - lo + 1)
+    variable = variable_cell(row.range_text, unit)
+    nbits: int | None
+    if variable is not None:
+        fld["byte_field"] = f"N-{variable}"
+        blo, nbits = 8 * variable, None
+        label = fld["byte_field"]
     else:
-        fld["bit_field"] = f"{hi}-{lo}"
-        blo, nbits = lo, hi - lo + 1
+        hi, lo = parse_cell(row.range_text, unit)
+        if hi < lo:
+            problems.append(f"{where}: range {row.range_text} runs low to high")
+            return None
+        if unit == "byte":
+            fld["bit_field"] = f"{8 * hi + 7}-{8 * lo}"
+            fld["byte_field"] = f"{hi}-{lo}"
+            blo, nbits = 8 * lo, 8 * (hi - lo + 1)
+        else:
+            fld["bit_field"] = f"{hi}-{lo}"
+            blo, nbits = lo, hi - lo + 1
+        label = fld["bit_field"]
     row_joins: list[dict[str, str]] = []
     fld["name"] = join_lines(row.name, row_joins)
-    static = " ".join(row.static)
-    if static not in ("Yes", "No"):
-        problems.append(f"{where}: Static column reads {static!r}, not Yes or No")
-    fld["static"] = static == "Yes"
-    where = f"{where} [{fld['bit_field']}] {fld['name']}"
+    if cols.has_static:
+        static = " ".join(row.static)
+        if static not in ("Yes", "No"):
+            problems.append(f"{where}: Static column reads {static!r}, not Yes or No")
+        fld["static"] = static == "Yes"
+    where = f"{where} [{label}] {fld['name']}"
     fld.update(parse_description(paragraphs(row.description), blo, nbits, where, problems, row_joins))
     fld["page"] = row.page
-    joins.extend({"table": table, "bits": fld["bit_field"], "page": row.page, **j} for j in row_joins)
+    joins.extend({"table": table, "bits": label, "page": row.page, **j} for j in row_joins)
     return fld
+
+
+def _value_object(rows: list[Row], cols: Columns, table: str, problems: list[str],
+                  joins: list[dict[str, Any]]) -> dict[str, str]:
+    """The values of a value table: each row's key and its description cell, the
+    cell's paragraphs joined with a space (Table 6.18)."""
+    values: dict[str, str] = {}
+    for row in rows:
+        row_joins: list[dict[str, str]] = []
+        text = " ".join(join_lines(lines, row_joins) for lines in paragraphs(row.description))
+        if row.range_text in values:
+            problems.append(f"Table {table}: value {row.range_text} appears twice")
+        if not text:
+            problems.append(f"Table {table}: value {row.range_text} has no description")
+        values[row.range_text] = text
+        joins.extend({"table": table, "bits": row.range_text, "page": row.page, **j} for j in row_joins)
+    return values
 
 
 def _header_problem(table: str, lines: list[Line], title: int, header: int) -> str:
@@ -721,7 +830,7 @@ def _header_problem(table: str, lines: list[Line], title: int, header: int) -> s
         return f"Table {table}: no header row follows the title"
     text = f"Table {table}: header row not recognised on page {follow.page}: {follow.text!r}"
     if row is not None:
-        text += " (a field table needs a Static column before Description)"
+        text += " (a header without a Static column is read only from three drawn header cells)"
     return text
 
 
@@ -738,7 +847,7 @@ def parse_tables(lines: list[Line], wanted: set[str] | None = None,
     one it has but this parser cannot read.
 
     A wanted table whose title is found but is not followed by a header row of
-    the layout header_columns reads (a Static column is required) is a
+    a layout table_columns reads (a field table or a value table) is a
     problem. With no wanted set, such a title is skipped, since it may be any
     table of the document.
     """
@@ -756,10 +865,11 @@ def parse_tables(lines: list[Line], wanted: set[str] | None = None,
         title = [m.group(2)]
         j = i + 1
         while j < len(lines) and j <= i + 2 and not looks_like_header(lines[j]) \
+                and table_columns(lines[j]) is None \
                 and lines[j].page == line.page and not TITLE_RE.fullmatch(lines[j].text):
             title.append(lines[j].text)
             j += 1
-        cols = header_columns(lines[j]) if j < len(lines) else None
+        cols = table_columns(lines[j]) if j < len(lines) else None
         if cols is None:
             if wanted is not None:
                 problems.append(_header_problem(table, lines, i, j))
@@ -768,12 +878,33 @@ def parse_tables(lines: list[Line], wanted: set[str] | None = None,
         name, aliases = split_title(join_lines(title, title_joins))
         joins.extend({"table": table, "bits": "title", "page": line.page, **t} for t in title_joins)
         rows = _rows(lines, j + 1, cols, table, problems)
-        fields = [f for f in (_field(r, cols.unit, table, problems, joins) for r in rows) if f]
+        if not rows:
+            problems.append(f"Table {table}: no rows found")
+            continue
+        obj: dict[str, Any] = {"name": name, "table": table}
+        if cols.unit == "value":
+            obj["source_page"] = line.page
+            if aliases:
+                obj["aliases"] = aliases
+            obj["key_name"] = cols.key_name
+            obj["values"] = _value_object(rows, cols, table, problems, joins)
+            objects.append(obj)
+            continue
+        fields = [f for f in (_field(r, cols, table, problems, joins) for r in rows) if f]
         if not fields:
             problems.append(f"Table {table}: no rows found")
             continue
-        top = max(int(f["bit_field"].split("-")[0]) for f in fields)
-        obj: dict[str, Any] = {"name": name, "table": table, "width": top + 1, "source_page": line.page}
+        fixed = [f for f in fields if "bit_field" in f]
+        top = max((int(f["bit_field"].split("-")[0]) for f in fixed), default=-1)
+        variable = [f for f in fields if "bit_field" not in f]
+        # A variable-length field starts right after the fixed fields: its first byte
+        # is the object's fixed width in bytes.
+        for f in variable:
+            start = int(f["byte_field"].split("-")[1])
+            if 8 * start != top + 1:
+                problems.append(f"Table {table}: variable-length row {f['byte_field']} starts at byte {start}, "
+                                f"but the fixed fields end at bit {top}")
+        obj.update({"width": top + 1, "source_page": line.page})
         if aliases:
             obj["aliases"] = aliases
         obj["fields"] = fields
@@ -792,16 +923,18 @@ def to_data(ref: dict[str, Any]) -> dict[str, Any]:
     """
     def data_field(f: dict[str, Any], title_page: int) -> dict[str, Any]:
         out: dict[str, Any] = {}
+        # After static, or after the name in a table with no Static column.
+        anchor = "static" if "static" in f else "name"
         for k, v in f.items():
             if k == "page":
                 continue
             out[k] = v
-            if k == "static" and f.get("page") not in (None, title_page):
+            if k == anchor and f.get("page") not in (None, title_page):
                 out["source_page"] = f["page"]
         return out
 
     registers = [{**obj, "fields": [data_field(f, obj["source_page"]) for f in obj["fields"]]}
-                 for obj in ref["registers"]]
+                 if "fields" in obj else obj for obj in ref["registers"]]
     return {"document": ref["document"], "registers": registers}
 
 
@@ -872,7 +1005,7 @@ def extract(pdf_path: Path, tables: list[str], prefix: str,
             for pno in sorted({p for ps in found.values() for p in ps}):
                 chosen.add(pno)
                 # Follow the table onto each next page that opens with a header row.
-                while pno < last and lines_of(pno + 1) and header_columns(lines_of(pno + 1)[0]):
+                while pno < last and lines_of(pno + 1) and table_columns(lines_of(pno + 1)[0]):
                     pno += 1
                     chosen.add(pno)
             selected = sorted(chosen)

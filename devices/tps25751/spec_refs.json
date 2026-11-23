@@ -2,6 +2,490 @@
   "spec": "USB_PD",
   "refs": [
     {
+      "register": "30h",
+      "register_name": "Received Source Capabilities",
+      "bits": "39-8",
+      "table": "6.8",
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "Source PDO 1 is the vSafe5V Fixed Supply PDO, which Shall always be the first PDO of a Source_Capabilities Message (USB PD R3.3 V1.0, Section 6.4.1.1, page 130)."
+    },
+    {
+      "register": "30h",
+      "register_name": "Received Source Capabilities",
+      "bits": "71-40",
+      "table": [
+        "6.10",
+        "6.11",
+        "6.12",
+        "6.13",
+        "6.15"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "Source PDO 2 to 7 each hold a Fixed PDO above 5V (Table 6.10), a Battery PDO (6.11), a Variable PDO (6.12), the SPR PPS Source APDO (6.13), or the SPR AVS Source APDO (6.15); PDO Type, bits 31:30 (Table 6.6), and for an APDO the APDO Type, bits 29:28 (Table 6.7), say which. A Source_Capabilities Message holds 1 to 7 SPR PDOs, in the order Fixed, Battery, Variable, SPR AVS, PPS (Section 6.4.1.1, page 130); the EPR AVS APDOs (6.16, 6.17) belong to EPR messages only. Number Valid PDOs, bits 2:0, says how many slots are filled."
+    },
+    {
+      "register": "30h",
+      "register_name": "Received Source Capabilities",
+      "bits": "103-72",
+      "table": [
+        "6.10",
+        "6.11",
+        "6.12",
+        "6.13",
+        "6.15"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "Source PDO 3: the same tables as Source PDO 2."
+    },
+    {
+      "register": "30h",
+      "register_name": "Received Source Capabilities",
+      "bits": "135-104",
+      "table": [
+        "6.10",
+        "6.11",
+        "6.12",
+        "6.13",
+        "6.15"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "Source PDO 4: the same tables as Source PDO 2."
+    },
+    {
+      "register": "30h",
+      "register_name": "Received Source Capabilities",
+      "bits": "167-136",
+      "table": [
+        "6.10",
+        "6.11",
+        "6.12",
+        "6.13",
+        "6.15"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "Source PDO 5: the same tables as Source PDO 2."
+    },
+    {
+      "register": "30h",
+      "register_name": "Received Source Capabilities",
+      "bits": "199-168",
+      "table": [
+        "6.10",
+        "6.11",
+        "6.12",
+        "6.13",
+        "6.15"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "Source PDO 6: the same tables as Source PDO 2."
+    },
+    {
+      "register": "30h",
+      "register_name": "Received Source Capabilities",
+      "bits": "231-200",
+      "table": [
+        "6.10",
+        "6.11",
+        "6.12",
+        "6.13",
+        "6.15"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "Source PDO 7: the same tables as Source PDO 2."
+    },
+    {
+      "register": "31h",
+      "register_name": "Received Sink Capabilities",
+      "bits": "39-8",
+      "table": "6.9",
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "Sink PDO 1 is the vSafe5V Fixed Supply PDO: a Sink_Capabilities Message follows the same rules as a Source_Capabilities Message (Section 6.4.1.2, page 131), whose first PDO Shall be vSafe5V (Section 6.4.1.1, page 130)."
+    },
+    {
+      "register": "31h",
+      "register_name": "Received Sink Capabilities",
+      "bits": "71-40",
+      "table": [
+        "6.10",
+        "6.11",
+        "6.12",
+        "6.14",
+        "6.15"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "Sink PDO 2 to 7 each hold a Fixed PDO above 5V (Table 6.10), a Battery PDO (6.11), a Variable PDO (6.12), or the SPR PPS Sink APDO (6.14); PDO Type, bits 31:30 (Table 6.6), and for an APDO the APDO Type, bits 29:28 (Table 6.7), say which. Table 6.15 only from a Sink built to an earlier revision: the SPR AVS Sink APDO is Deprecated, matched the SPR AVS Source APDO of Table 6.15, and Should be Ignored by a Source if received (Section 6.4.1.3.10, page 137). Number Valid PDOs, bits 2:0, says how many slots are filled."
+    },
+    {
+      "register": "31h",
+      "register_name": "Received Sink Capabilities",
+      "bits": "103-72",
+      "table": [
+        "6.10",
+        "6.11",
+        "6.12",
+        "6.14",
+        "6.15"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "Sink PDO 3: the same tables as Sink PDO 2."
+    },
+    {
+      "register": "31h",
+      "register_name": "Received Sink Capabilities",
+      "bits": "135-104",
+      "table": [
+        "6.10",
+        "6.11",
+        "6.12",
+        "6.14",
+        "6.15"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "Sink PDO 4: the same tables as Sink PDO 2."
+    },
+    {
+      "register": "31h",
+      "register_name": "Received Sink Capabilities",
+      "bits": "167-136",
+      "table": [
+        "6.10",
+        "6.11",
+        "6.12",
+        "6.14",
+        "6.15"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "Sink PDO 5: the same tables as Sink PDO 2."
+    },
+    {
+      "register": "31h",
+      "register_name": "Received Sink Capabilities",
+      "bits": "199-168",
+      "table": [
+        "6.10",
+        "6.11",
+        "6.12",
+        "6.14",
+        "6.15"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "Sink PDO 6: the same tables as Sink PDO 2."
+    },
+    {
+      "register": "31h",
+      "register_name": "Received Sink Capabilities",
+      "bits": "231-200",
+      "table": [
+        "6.10",
+        "6.11",
+        "6.12",
+        "6.14",
+        "6.15"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "Sink PDO 7: the same tables as Sink PDO 2."
+    },
+    {
+      "register": "32h",
+      "register_name": "Transmit Source Capabilities",
+      "bits": "55-24",
+      "table": "6.8",
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "TX Source PDO 1 is the vSafe5V Fixed Supply PDO, which Shall always be the first PDO of a Source_Capabilities Message (USB PD R3.3 V1.0, Section 6.4.1.1, page 130)."
+    },
+    {
+      "register": "32h",
+      "register_name": "Transmit Source Capabilities",
+      "bits": "87-56",
+      "table": [
+        "6.10",
+        "6.11",
+        "6.12",
+        "6.13",
+        "6.15"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "TX Source PDO 2 to 7 each hold a Fixed PDO above 5V (Table 6.10), a Battery PDO (6.11), a Variable PDO (6.12), the SPR PPS Source APDO (6.13), or the SPR AVS Source APDO (6.15); PDO Type, bits 31:30 (Table 6.6), and for an APDO the APDO Type, bits 29:28 (Table 6.7), say which. A Source_Capabilities Message holds 1 to 7 SPR PDOs, in the order Fixed, Battery, Variable, SPR AVS, PPS (Section 6.4.1.1, page 130); the EPR AVS APDOs (6.16, 6.17) belong to EPR messages only. Number Valid PDOs, bits 2:0, says how many slots are filled."
+    },
+    {
+      "register": "32h",
+      "register_name": "Transmit Source Capabilities",
+      "bits": "119-88",
+      "table": [
+        "6.10",
+        "6.11",
+        "6.12",
+        "6.13",
+        "6.15"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "TX Source PDO 3: the same tables as TX Source PDO 2."
+    },
+    {
+      "register": "32h",
+      "register_name": "Transmit Source Capabilities",
+      "bits": "151-120",
+      "table": [
+        "6.10",
+        "6.11",
+        "6.12",
+        "6.13",
+        "6.15"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "TX Source PDO 4: the same tables as TX Source PDO 2."
+    },
+    {
+      "register": "32h",
+      "register_name": "Transmit Source Capabilities",
+      "bits": "183-152",
+      "table": [
+        "6.10",
+        "6.11",
+        "6.12",
+        "6.13",
+        "6.15"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "TX Source PDO 5: the same tables as TX Source PDO 2."
+    },
+    {
+      "register": "32h",
+      "register_name": "Transmit Source Capabilities",
+      "bits": "215-184",
+      "table": [
+        "6.10",
+        "6.11",
+        "6.12",
+        "6.13",
+        "6.15"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "TX Source PDO 6: the same tables as TX Source PDO 2."
+    },
+    {
+      "register": "32h",
+      "register_name": "Transmit Source Capabilities",
+      "bits": "247-216",
+      "table": [
+        "6.10",
+        "6.11",
+        "6.12",
+        "6.13",
+        "6.15"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "TX Source PDO 7: the same tables as TX Source PDO 2."
+    },
+    {
+      "register": "33h",
+      "register_name": "Transmit Sink Capabilities",
+      "bits": "39-8",
+      "table": "6.9",
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "TX Sink PDO 1 is the vSafe5V Fixed Supply PDO: a Sink_Capabilities Message follows the same rules as a Source_Capabilities Message (Section 6.4.1.2, page 131), whose first PDO Shall be vSafe5V (Section 6.4.1.1, page 130)."
+    },
+    {
+      "register": "33h",
+      "register_name": "Transmit Sink Capabilities",
+      "bits": "71-40",
+      "table": [
+        "6.10",
+        "6.11",
+        "6.12",
+        "6.14"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "TX Sink PDO 2 to 7 each hold a Fixed PDO above 5V (Table 6.10), a Battery PDO (6.11), a Variable PDO (6.12), or the SPR PPS Sink APDO (6.14); PDO Type, bits 31:30 (Table 6.6), and for an APDO the APDO Type, bits 29:28 (Table 6.7), say which. The SPR AVS Sink APDO Shall Not be sent (Section 6.4.1.3.10, page 137). Number Valid PDOs, bits 2:0, says how many slots are filled."
+    },
+    {
+      "register": "33h",
+      "register_name": "Transmit Sink Capabilities",
+      "bits": "103-72",
+      "table": [
+        "6.10",
+        "6.11",
+        "6.12",
+        "6.14"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "TX Sink PDO 3: the same tables as TX Sink PDO 2."
+    },
+    {
+      "register": "33h",
+      "register_name": "Transmit Sink Capabilities",
+      "bits": "135-104",
+      "table": [
+        "6.10",
+        "6.11",
+        "6.12",
+        "6.14"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "TX Sink PDO 4: the same tables as TX Sink PDO 2."
+    },
+    {
+      "register": "33h",
+      "register_name": "Transmit Sink Capabilities",
+      "bits": "167-136",
+      "table": [
+        "6.10",
+        "6.11",
+        "6.12",
+        "6.14"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "TX Sink PDO 5: the same tables as TX Sink PDO 2."
+    },
+    {
+      "register": "33h",
+      "register_name": "Transmit Sink Capabilities",
+      "bits": "199-168",
+      "table": [
+        "6.10",
+        "6.11",
+        "6.12",
+        "6.14"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "TX Sink PDO 6: the same tables as TX Sink PDO 2."
+    },
+    {
+      "register": "33h",
+      "register_name": "Transmit Sink Capabilities",
+      "bits": "231-200",
+      "table": [
+        "6.10",
+        "6.11",
+        "6.12",
+        "6.14"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "TX Sink PDO 7: the same tables as TX Sink PDO 2."
+    },
+    {
+      "register": "34h",
+      "register_name": "Active PDO Contract",
+      "bits": "41-32",
+      "table": [
+        "6.8"
+      ],
+      "object_bits": "29-20",
+      "partial_fits": [
+        "First PDO Control Bits"
+      ],
+      "reserved_over_data": [],
+      "note": "Inferred from the width, not stated by the TRM: First PDO Control Bits is drawn from the first PDO, which is always the vSafe5V Fixed Supply PDO (Section 6.4.1.1, page 130), and Table 6.8 bits 29:20 are the 10 bits of that PDO between PDO Type and Voltage: Dual-Role Power through Peak Current (page 132). Confirm on hardware before relying on it."
+    },
+    {
+      "register": "34h",
+      "register_name": "Active PDO Contract",
+      "bits": "31-0",
+      "table": [
+        "6.8",
+        "6.10",
+        "6.11",
+        "6.12",
+        "6.13",
+        "6.15"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "Active PDO is the Source PDO this device requested as Sink and the Source accepted: one of the SPR Source PDO formats that 30h holds; PDO Type, bits 31:30 (Table 6.6), and for an APDO the APDO Type, bits 29:28 (Table 6.7), say which. Object Position, 35h bits 31:28, gives its place in the Source_Capabilities Message."
+    },
+    {
+      "register": "35h",
+      "register_name": "Active RDO Contract",
+      "bits": "127-96",
+      "table": [
+        "6.19",
+        "6.20",
+        "6.21",
+        "6.22"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [],
+      "reserved_over_data": [],
+      "note": "RequestedRDO is the RDO the port partner sent while this device is Source. Its format follows the PDO at its Object Position, RDO bits 31:28 (Section 6.4.2.1.5, page 144), in this device's Source_Capabilities (32h): Fixed or Variable (Table 6.19), Battery (6.20), PPS (6.21), or AVS (6.22)."
+    },
+    {
+      "register": "35h",
+      "register_name": "Active RDO Contract",
+      "bits": "31-0",
+      "table": [
+        "6.19",
+        "6.20",
+        "6.21",
+        "6.22"
+      ],
+      "object_bits": "31-0",
+      "partial_fits": [
+        "Operating Current",
+        "Max Min Operation Current"
+      ],
+      "reserved_over_data": [
+        "22-20"
+      ],
+      "note": "The RDO of the contract this device requested as Sink; the PDO at Object Position, bits 31:28, in the Source_Capabilities Message (30h) selects the table. TI's fields follow the Fixed and Variable RDO (Table 6.19) and fit the Battery RDO (6.20), where bits 19:10 are Operating Power in 250mW units. In a PPS or AVS RDO (6.21, 6.22) bits 20:9 are Output Voltage and bits 6:0 Operating Current, so TI's Operating Current and Max Min Operation Current fields do not apply. RESERVED bits 22:20 cover EPR Capable (bit 22) in every RDO, and Output Voltage bit 20 in 6.21 and 6.22."
+    },
+    {
       "register": "48h",
       "register_name": "Received SOP Identity Data Object",
       "bits": "39-8",

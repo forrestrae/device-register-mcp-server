@@ -224,7 +224,7 @@ def test_malformed_ref_is_logged_and_ignored(tmp_path):
     device = tmp_path / "tps25751"
     shutil.copytree(TPS, device, ignore=shutil.ignore_patterns("docs"))
     refs = json.loads((device / spec_refs.SPEC_REFS_FILE).read_text())
-    del refs["refs"][0]["object_bits"]
+    del next(r for r in refs["refs"] if r["register"] == "48h")["object_bits"]
     (device / spec_refs.SPEC_REFS_FILE).write_text(json.dumps(refs))
     run = _probe(device / "device.json", 'import server\nprint(server.SPEC_LINKS)\n'
                  'print(server.get_register("Received SOP Identity Data Object"))')

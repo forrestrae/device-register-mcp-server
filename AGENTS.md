@@ -29,26 +29,42 @@ One specification is defined, exposed as one MCP server that runs the same `serv
 
 | MCP server | Specification | Tool prefix | Used for |
 |---|---|---|---|
-| `usb-pd-docs` | USB PD R3.3 V1.0 (USB-IF, 2026-10-16) | `mcp__usb-pd-docs__*` | The data objects that TPS25751 registers 48h, 77h, 78h, 7Ah, 7Bh, 7Dh, and 7Eh carry, the Fixed, Battery, Variable, and Augmented PDOs, the Request Data Objects, and the Unstructured VDM Header |
+| `usb-pd-docs` | USB PD R3.3 V1.0 (USB-IF, 2026-10-16) | `mcp__usb-pd-docs__*` | The data objects that TPS25751 registers 30h to 35h, 48h, 77h, 78h, 7Ah, 7Bh, 7Dh, and 7Eh carry, the PDO and APDO formats that select a PDO's table, and other Chapter 6 objects served for completeness |
 
 The TPS25751 manual says "as defined by the USB PD specification" for most of those
 registers. Use `usb-pd-docs` for the bit layout and values of the object inside the
-register, and `tps25751-docs` for the register itself. Sixteen of the 31 objects are
-the ones those registers carry: ID Header, Cert Stat, Product, UFP and DFP VDOs (current
-and legacy), AMA VDO (Legacy), Battery Status, Battery Capability, Source_Info 1 and 2,
-PPS Status, and the Source and Sink Capabilities Extended Data Blocks. The other fifteen
-are the Power and Request Data Objects and the Unstructured VDM Header:
+register, and `tps25751-docs` for the register itself. The server has 39 objects:
 
+- The identity VDOs and data blocks that 48h and 77h to 7Eh carry: ID Header, Cert Stat,
+  Product, UFP and DFP VDOs (current and legacy), AMA VDO (Legacy), Battery Status,
+  Battery Capability, Source_Info 1 and 2, PPS Status, and the Source and Sink
+  Capabilities Extended Data Blocks.
+- The PDO and APDO formats (Tables 6.6 and 6.7). Their PDO Type (bits 31:30) and APDO
+  Type (bits 29:28) say which of the tables below a PDO follows.
 - The Fixed, Battery, and Variable PDOs (Tables 6.8 to 6.12: Fixed 5V Source, Fixed 5V
   Sink, Fixed above 5V, Battery, and Variable).
 - The five Augmented PDOs (Tables 6.13 to 6.17: SPR PPS Source and Sink, SPR AVS Source,
   and EPR AVS Source and Sink).
+- The PDO Peak Current values (Table 6.18), which the Peak Current field of the Fixed
+  and AVS PDOs points to as Section 6.4.1.3.13. It is a value table: four values and no
+  bits (see Serving a specification).
 - The four RDOs (Tables 6.19 to 6.22: Fixed and Variable, Battery, Programmable Power
   Supply, and Adjustable Voltage Supply).
-- The Unstructured VDM Header (Table 6.32).
+- Objects no TPS25751 register carries, served for completeness: BIST Modes (Table
+  6.23), the Unstructured VDM Header (6.32), the Discover SVIDs Responder VDO (6.55, a
+  table without a Static column), the Manufacturer_Info Message (6.66), the Country Info
+  Data Block (6.68, CIDB), and the Vendor_Defined_Extended Message (6.73). The last three
+  end in a variable-length field.
 
-No `spec_refs.json` entry links a TPS25751 register to those fifteen yet, so look them up
-by name or table number. R3.3 V1.0 incorporates all 35 ECNs against R3.2 V1.2
+Registers 30h to 33h hold the received and transmitted Capabilities messages, whose PDO 1
+is the vSafe5V Fixed PDO (Table 6.8 or 6.9) and PDOs 2 to 7 are one of the SPR PDO or APDO
+tables. 34h holds the Source PDO of the active contract, and 35h the two RDOs of the
+contract. `spec_refs.json` links them as lists of candidate tables (see Cross-references
+from devices to specifications). No TPS25751 register carries the EPR AVS APDOs (Tables
+6.16 and 6.17, which belong to EPR messages) or the objects served for completeness, so
+those are looked up by name or table number. Table 6.74 (Value Parameters) is not served:
+its six columns are neither a field table nor a value table. 37h (Autonegotiate Sink) holds values that the device copies into its Request, not a whole
+object, so it has no ref. R3.3 V1.0 incorporates all 35 ECNs against R3.2 V1.2
 (its revision history, Table A.1), so the data is the published R3.3 and no ECN is
 applied separately.
 
@@ -169,9 +185,9 @@ get_register("INTERRUPT_EVENT_FOR_I2CT_IRQ")
   the `register/{reg_name}` resource) (for example `SLVUCR8B (Rev. B, 2026-08), page 19`), when
   the registers JSON records them. Cite it when a register fact goes into code or a
   debugging conclusion.
-- Specification: for a register that carries a USB PD data object (48h, 77h, 78h, 7Ah,
-  7Bh, 7Dh, 7Eh), the object, which bits of it the register holds, and a note; look the
-  object up in `usb-pd-docs`
+- Specification: for a register that carries a USB PD data object (30h to 35h, 48h, 77h,
+  78h, 7Ah, 7Bh, 7Dh, 7Eh), the object or candidate objects, which bits of it the register
+  holds, and a note; look the object up in `usb-pd-docs`
 - If not found: list of all available register names
 
 ## Serving a specification
@@ -192,8 +208,16 @@ and consumers need no new tools. Differences from a device, in tool output:
 - No Address line. The heading carries the table, for example
   `PPS_STATUS_DATA_BLOCK (Table 6.67)`, followed by the width in bits and bytes, the
   aliases, and the source.
+- A value table (Table 6.18) prints `Values (<key column>):` with one line per value in
+  place of a Width line and fields. `explain_bitfield` on it prints the values, since it
+  has no fields, and `list_registers` shows `value table, 4 values`.
+- An object whose last field has a variable length (Tables 6.66, 6.68, 6.73) prints its
+  width as the fixed part, for example `Width: 32 bits (4 bytes) fixed, then a
+  variable-length field from byte 4`, and the field as `bytes N..4, variable length`.
 - Each field shows `[static: yes]` or `[static: no]` (the specification's Static
-  column) where a register shows access type and reset. A byte-addressed table shows
+  column) where a register shows access type and reset. A table without a Static column
+  (Table 6.55) prints `Static: the table has no Static column` under the width, and its
+  fields have no tag. A byte-addressed table shows
   both ranges, for example `bytes 1..0, bits 15:0`. Bit positions are always bits, so
   they line up with a device register's bit positions. A field whose row starts on a
   later page than its table's title shows `(page N)` after the tag, and the Source line
@@ -202,7 +226,9 @@ and consumers need no new tools. Differences from a device, in tool output:
   field's own bit 0, for example for SCEDB Source Inputs: "Bit numbers inside the
   sub-field text count from this field's own bit 0 (field bit 0 = object bit 168)."
 - Values keep the specification's notation: binary `000b`, masks such as `xx1b`, hex
-  `FFFFh`, decimal, and ranges `A..B`. Values the specification splits by context, such
+  `FFFFh`, decimal, and ranges `A..B`. A value written with an equals sign as a paragraph
+  of its own, such as `0 = Unstructured VDM` in Table 6.32, is read as a value too. Values
+  the specification splits by context, such
   as the ID Header Product Type for SOP versus SOP', print under `Values (context)`.
   Sub-byte fields defined only in a description cell, such as the PPSSDB PTF field,
   print as sub-fields under their parent field.
@@ -245,7 +271,22 @@ server, validator, and tests read it unchanged):
 ```
 
 An object has no `offset` or `reset`, and a field has `static` in place of `access_type`
-and `reset`. `values_by_context` holds enumerations the specification splits by
+and `reset`; `static` is absent when the table has no Static column (Table 6.55). Two
+other shapes keep the document's layout rather than invent bits:
+
+- A value table lists the values of a field defined elsewhere, with no bits. It has
+  `key_name`, the key column's heading, and `values`, and no `width` or `fields`:
+  `{"name": "PDO Peak Current", "table": "6.18", "source_page": 141, "key_name": "PDO
+  Peak Current Field", "values": {"00b": "Peak current equals IoC (default) or ..."}}`.
+  A row's description paragraphs are joined with a space.
+- A variable-length field, printed `N...4` in a Byte(s) table, runs from that byte to the
+  end of the message. It has `"byte_field": "N-4"` and no `bit_field`, it is the object's
+  last field, and the object's `width` counts the fixed fields before it, so it starts at
+  byte `width / 8`. The field's description gives the length the specification allows,
+  such as "0..21 characters".
+
+The schema enforces each shape, and the validator checks that a variable-length field
+is last and starts where the fixed fields end. `values_by_context` holds enumerations the specification splits by
 context. Sub-field bit ranges are absolute within the object, and each must lie inside
 its parent field. A field carries `source_page` only when its row starts on a later page
 than the object's `source_page`, for example `"source_page": 200` on the SKEDB Sink Modes
@@ -264,7 +305,7 @@ never inherits the TPS25751 defaults:
 | `registers_file`, `schema_file` | The data JSON and its schema, relative to the manifest |
 | `document_format` | `"usbif"` selects the USB-IF table parser; absent means TI's template |
 | `document_prefix` | Names the document in its id: `USB_PD` and "Release 3.3, Version 1.0" give `USB_PD_R3.3_V1.0` |
-| `tables` | The in-scope table numbers; extraction reads only these, each must appear once. The parser recognises a table's header row by role: the first word is `Bit(s)` or `Byte(s)`, a `Static` column sits before `Description`, and a name column (`Field Name`, `Field`, or `Parameter`) sits between. A table without a Static column, or with a row whose first cell is not a fixed range (a variable-length `N...4` row), is reported as a problem and `extract_registers.py` exits 1. A Bit(s) cell written `B19...10` is read as bits 19-10. Column positions come from the shaded rectangle the page draws behind each header cell: a column's text starts 2 pt right of its cell's left edge. That reads a header whose words are centred over left-aligned rows (the APDO tables 6.13 to 6.17, and 6.32) like any other. When a page draws no header rectangles, the positions come from the header words, which is right only for left-aligned headers |
+| `tables` | The in-scope table numbers; extraction reads only these, each must appear once. The parser recognises a table's header row by role: the first word is `Bit(s)` or `Byte(s)`, a `Static` column sits before `Description`, and a name column (`Field Name`, `Field`, or `Parameter`) sits between. A header without a Static column (`Bit(s) Field Description`, Table 6.55) is read only when the page draws exactly three header cells, since from the words alone a fourth column of another kind would be taken for part of the name column. A header of two drawn cells, a key column and `Description`, is a value table (Table 6.18), whose rows are value keys. In a Byte(s) table a variable-length `N...4` row is read as the last field; a row after it, `N...4` in a Bit(s) table, a first cell that is no range, and any other header layout (Table 6.74) are reported as problems, and `extract_registers.py` exits 1. A Bit(s) cell written `B19...10` is read as bits 19-10. Column positions come from the shaded rectangle the page draws behind each header cell: a column's text starts 2 pt right of its cell's left edge. That reads a header whose words are centred over left-aligned rows (the APDO tables 6.13 to 6.17, and 6.32) like any other. When a page draws no header rectangles, the positions come from the header words, which is right only for left-aligned headers |
 | `description`, `document_url`, `feedback` | Optional, as for a device |
 
 `class_prefix`, `i2c_addresses`, and `i2c_protocol` do not apply. The `/add-register-specification`
@@ -501,7 +542,7 @@ list. Each ref names a span of a register and the object it holds:
 |---|---|
 | `register`, `register_name`, `bits` | The TPS25751 register and the bit span (high-low) |
 | `table`, `object_bits` | The table number, or a list of candidate tables when another field selects one, and the span within the object. A one-table list means "possibly this table", and the `note` says what else the span can hold (48h VDO 5 is the Pad Object or Table 6.42) |
-| `partial_fits` | Register fields that do not map onto whole specification fields |
+| `partial_fits` | Register fields that do not map onto whole specification fields; for a list of candidate tables, those that do not in any candidate (35h Operating Current fits Table 6.19 but not 6.21) |
 | `reserved_over_data` | RESERVED register bits that cover specification bits that are not Reserved |
 | `note` | Why the fit is what it is |
 
@@ -514,9 +555,11 @@ width. It then shifts each register field onto the object's bit positions. A nam
 field fits one-to-one when it equals one specification field, one sub-field, or the
 whole object; any other fit is partial, and a named field may not land on Reserved
 bits. The partial fits, and the RESERVED fields over specification data, must equal
-what the ref lists in `partial_fits` and `reserved_over_data`. The refs on a register
-must tile it without overlap (48h bits 7:0 stay unmapped because they hold TI's own
-fields), the set of mapped registers is pinned, and every ref has exactly the keys in
+what the ref lists in `partial_fits` and `reserved_over_data`, taking the union over the
+candidates when `table` is a list. The refs on a register must tile it without overlap,
+apart from the bits pinned as unmapped because they hold TI's own fields or RESERVED bits
+outside any object (48h bits 7:0, the Number Valid PDOs byte of 30h to 33h), the set of
+mapped registers is pinned, and every ref has exactly the keys in
 the table above. The pins (`MAPPED_REGISTERS` and `UNMAPPED_BITS`) exist per device in
 the test, and a device without pins gets the structural checks only. The test is
 therefore the mechanical check of the offsets of the host-written registers.
@@ -852,11 +895,14 @@ and `"bq25798-docs"` in `enabledMcpjsonServers`.
 
 The data objects of the USB Power Delivery specification, R3.3 V1.0: the Discover
 Identity VDOs, Source_Info, battery status and capability, PPS status, the Source
-and Sink Capabilities Extended Data Blocks, the Fixed, Battery, and Variable PDOs (Tables
-6.8 to 6.12), the Augmented PDOs (Tables 6.13 to 6.17), the RDOs (Tables 6.19 to 6.22), and
-the Unstructured VDM Header. Used by `lib/TPS25751`, whose registers 48h, 77h, 78h, 7Ah,
-7Bh, 7Dh, and 7Eh carry the first sixteen of these objects. It pairs with `tps25751-docs`:
-that server's output names the object and bits a register carries (from
+and Sink Capabilities Extended Data Blocks, the PDO and APDO formats (Tables 6.6 and
+6.7), the Fixed, Battery, and Variable PDOs (Tables 6.8 to 6.12), the Augmented PDOs
+(Tables 6.13 to 6.17), the PDO Peak Current values (Table 6.18), the RDOs (Tables 6.19 to
+6.22), and six objects served for completeness: BIST Modes, the Unstructured VDM Header,
+the Discover SVIDs Responder VDO, Manufacturer_Info, the Country Info Data Block, and the
+Vendor_Defined_Extended Message. Used by `lib/TPS25751`, whose registers 30h to 35h, 48h,
+77h, 78h, 7Ah, 7Bh, 7Dh, and 7Eh carry the identity, capability, PDO, and RDO objects
+other than the EPR AVS APDOs. It pairs with `tps25751-docs`: that server's output names the object and bits a register carries (from
 `devices/tps25751/spec_refs.json`), and this one gives the object's fields and values.
 
 `.mcp.json`:

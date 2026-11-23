@@ -14,10 +14,13 @@ Without --pdf, runs checks that need only the JSON:
 
 A specification's data objects (entries with no offset, see server.py) skip the
 offset-uniqueness, width, reset, and access-type checks, and add:
-  access        each field's static flag is a boolean, and the field has no
-                access_type or reset (a warning)
+  access        a field's static flag, when the table has a Static column, is a
+                boolean, and the field has no access_type or reset (a warning)
   coverage      byte_field equals bit_field / 8; subfields lie inside their field
-                and do not overlap each other
+                and do not overlap each other; a variable-length field
+                (byte_field 'N-4', no bit_field) is the last field and starts
+                right after the fixed fields, at byte width / 8
+  values        a value table's keys parse (it has no width to fit)
   values        binary, mask, hex, decimal, and range keys ('001b..011b') parse,
                 ranges run low to high, and masks are no wider than the field
   unique        aliases name one object and do not repeat another object's name
@@ -36,7 +39,8 @@ With --pdf, also extracts the document's text layer (extract_registers.py) and c
 For a specification manifest with "document_format": "usbif", --pdf extracts
 the manifest's tables with usbif_tables.py instead and checks:
   summary       every manifest table is in the JSON once and was found in the PDF
-  register      name, aliases, width and source page match, per data object
+  register      name, aliases, width and source page match, per data object;
+                a value table's key column name and values match
   field         bit ranges, names, static, byte_field, value keys, value
                 contexts, and sub-fields (bit ranges, names, value keys) match
   description   object, field, sub-field and value prose match after
@@ -168,6 +172,8 @@ def reg_label(reg: dict[str, Any]) -> str:
 
 
 SPEC_NUMBER_RE = re.compile(r"[01]+b|[0-9A-Fa-f]+h|\d+")
+# A variable-length field's byte range: 'N-4' is byte 4 to the end of the message.
+VARIABLE_BYTES_RE = re.compile(r"N-\d+")
 SPEC_MASK_RE = re.compile(r"[01x]*x[01x]*b")
 
 
@@ -182,15 +188,16 @@ def spec_number(text: str) -> tuple[int, str] | None:
     return int(text), ""
 
 
-def spec_value_problem(key: str, n: int) -> str | None:
+def spec_value_problem(key: str, n: int | None) -> str | None:
     """Why a specification value key does not fit an n-bit field, or None when it does.
 
     Keys are binary ('011b'), masks with x for any bit ('1xxb'), hex ('00FFh'),
     decimal ('26'), or an inclusive range in one of those notations ('001b..011b').
+    With n None (a value table, or a variable-length field) only the key's form is checked.
     """
     if SPEC_MASK_RE.fullmatch(key):
         digits = len(key) - 1
-        return f"value mask {key} has {digits} digits for {n} bit(s)" if digits > n else None
+        return f"value mask {key} has {digits} digits for {n} bit(s)" if n is not None and digits > n else None
     low_text, sep, high_text = key.partition("..")
     low = spec_number(low_text)
     high = spec_number(high_text) if sep else low
@@ -198,7 +205,7 @@ def spec_value_problem(key: str, n: int) -> str | None:
         return f"value key {key!r} does not parse"
     if low[0] > high[0]:
         return f"value range {key} runs from high to low"
-    if high[0] >= 1 << n:
+    if n is not None and high[0] >= 1 << n:
         return f"value key {key} does not fit in {n} bit(s)"
     return None
 
@@ -212,7 +219,7 @@ def check_text(text: str | None, what: str, where: str, report: Report) -> None:
         report.warn("line-break", where, f"{what} contains a line break; use a space")
 
 
-def check_spec_values(values: dict[str, str] | None, n: int, where: str, report: Report,
+def check_spec_values(values: dict[str, str] | None, n: int | None, where: str, report: Report,
                       context: str = "") -> None:
     """Check a specification field's or subfield's value keys against its n-bit width."""
     suffix = f" ({context})" if context else ""
@@ -223,12 +230,14 @@ def check_spec_values(values: dict[str, str] | None, n: int, where: str, report:
         check_text(text, f"value {key}{suffix}", where, report)
 
 
-def check_object_field(fld: dict[str, Any], hi: int, lo: int, fname: str, report: Report) -> None:
-    """Checks for a specification field: static, byte_field, values, values_by_context, subfields."""
-    if not isinstance(fld.get("static"), bool):
+def check_object_field(fld: dict[str, Any], hi: int | None, lo: int, fname: str, report: Report) -> None:
+    """Checks for a specification field: static, byte_field, values, values_by_context, subfields.
+
+    hi is None for a variable-length field, whose byte_field is 'N-<lo / 8>'."""
+    if "static" in fld and not isinstance(fld["static"], bool):
         report.error("access", fname, f"static must be true or false, not {fld.get('static')!r}")
 
-    if "byte_field" in fld:
+    if hi is not None and "byte_field" in fld:
         try:
             bhi, blo = bits(fld["byte_field"])
         except ValueError:
@@ -238,8 +247,7 @@ def check_object_field(fld: dict[str, Any], hi: int, lo: int, fname: str, report
                 report.error("coverage", fname,
                              f"byte_field {fld['byte_field']} is bits {8 * bhi + 7}-{8 * blo}, "
                              f"not bit_field {fld['bit_field']}")
-
-    n = hi - lo + 1
+    n = None if hi is None else hi - lo + 1
     check_spec_values(fld.get("values"), n, fname, report)
     for context, values in (fld.get("values_by_context") or {}).items():
         check_spec_values(values, n, fname, report, context)
@@ -255,7 +263,7 @@ def check_object_field(fld: dict[str, Any], hi: int, lo: int, fname: str, report
         if shi < slo:
             report.error("coverage", sname, "subfield high bit is below low bit")
             continue
-        if slo < lo or shi > hi:
+        if slo < lo or (hi is not None and shi > hi):
             report.error("coverage", sname, f"subfield lies outside its field's bits {hi}-{lo}")
         for b in range(slo, shi + 1):
             if b in owner:
@@ -333,7 +341,29 @@ def check_structure(data: dict, report: Report) -> None:
         owner: dict[int, str] = {}
         composed = 0
         reset_known = True
-        for fld in reg.get("fields", []):
+        fields = reg.get("fields", [])
+        if is_object and "fields" not in reg:
+            # A value table: values and a key column, no width and no fields.
+            for key, text in (reg.get("values") or {}).items():
+                problem = spec_value_problem(key, None)
+                if problem:
+                    report.error("values", label, problem)
+                check_text(text, f"value {key}", label, report)
+            if not reg.get("values"):
+                report.error("values", label, "a value table needs values")
+            continue
+        for index, fld in enumerate(fields):
+            if is_object and "bit_field" not in fld and VARIABLE_BYTES_RE.fullmatch(str(fld.get("byte_field"))):
+                fname = f"{label} [{fld['byte_field']}] {fld.get('name')}"
+                start = int(fld["byte_field"].split("-")[1])
+                if index != len(fields) - 1:
+                    report.error("coverage", fname, "a variable-length field must be the object's last field")
+                if 8 * start != width:
+                    report.error("coverage", fname, f"starts at byte {start}, but the fixed fields end at "
+                                                    f"bit {width - 1} (width {width})")
+                check_text(fld.get("description"), "description", fname, report)
+                check_object_field(fld, None, 8 * start, fname, report)
+                continue
             fname = f"{label} [{fld.get('bit_field')}] {fld.get('name')}"
             try:
                 hi, lo = bits(fld["bit_field"])
@@ -598,6 +628,22 @@ def _compare_object_field(f: dict, g: dict, where: str, page: int | None, report
         _compare_spec_values(s.get("values"), t.get("values"), swhere, page, report)
 
 
+# A variable-length field sorts above every fixed range of its object.
+VARIABLE_HIGH = 1 << 30
+
+
+def field_range(f: dict) -> tuple[int, int]:
+    """A field's (high, low) bits; a variable-length field ('N-4') is (VARIABLE_HIGH, 32)."""
+    if "bit_field" not in f and VARIABLE_BYTES_RE.fullmatch(str(f.get("byte_field"))):
+        return VARIABLE_HIGH, 8 * int(f["byte_field"].split("-")[1])
+    return bits(f["bit_field"])
+
+
+def range_text(rng: tuple[int, int]) -> str:
+    """'31-16', or 'N-4' for a variable-length field."""
+    return f"N-{rng[1] // 8}" if rng[0] == VARIABLE_HIGH else f"{rng[0]}-{rng[1]}"
+
+
 def compare_objects(data: dict, ref: dict, report: Report, tables: list[str] | None = None) -> None:
     """Compare a specification's data objects with the PDF's tables (usbif_tables.extract).
 
@@ -648,11 +694,14 @@ def compare_objects(data: dict, ref: dict, report: Report, tables: list[str] | N
         if reg.get("source_page") != page:
             report.error("register", label, f"source_page {reg.get('source_page')} != PDF {page}", page)
         _compare_spec_prose(reg.get("description"), rref.get("description"), label, page, report)
+        if reg.get("key_name") != rref.get("key_name"):
+            report.error("register", label, f"key_name {reg.get('key_name')!r} != PDF {rref.get('key_name')!r}", page)
+        _compare_spec_values(reg.get("values"), rref.get("values"), label, page, report)
 
-        fields = {bits(f["bit_field"]): f for f in reg.get("fields", [])}
-        rfields = {bits(f["bit_field"]): f for f in rref.get("fields", [])}
+        fields = {field_range(f): f for f in reg.get("fields", [])}
+        rfields = {field_range(f): f for f in rref.get("fields", [])}
         for rng in sorted(fields.keys() | rfields.keys(), reverse=True):
-            where = f"{label} [{rng[0]}-{rng[1]}]"
+            where = f"{label} [{range_text(rng)}]"
             f, g = fields.get(rng), rfields.get(rng)
             # A row of a multi-page table cites its own page (the reference records it as "page").
             fpage = g.get("page", page) if g else page

@@ -307,9 +307,13 @@ def format_bit_field_description(field: Dict[str, Any]) -> str:
     description = field.get("description", "")
     access_type = field.get("access_type", "")
 
-    bit_desc = format_span(bit_field)
-    if field.get("byte_field"):
-        bit_desc = f"{format_span(field['byte_field'], 'byte')}, {bit_desc}"
+    if not bit_field and str(field.get("byte_field", "")).startswith("N-"):
+        # A variable-length field: from its first byte to the end of the message.
+        bit_desc = f"{format_span(field['byte_field'], 'byte')}, variable length"
+    else:
+        bit_desc = format_span(bit_field)
+        if field.get("byte_field"):
+            bit_desc = f"{format_span(field['byte_field'], 'byte')}, {bit_desc}"
 
     reset = field.get("reset", "")
     static = field.get("static")
@@ -370,7 +374,16 @@ def convert_registers_to_legacy_format(register_data: Dict[str, Any]) -> Dict[st
             # (parent field index, subfield name) for each named subfield; empty for devices.
             "subfield_names": [(i, s["name"]) for i, f in enumerate(raw_fields)
                                for s in f.get("subfields") or [] if s.get("name")],
-            "width": register.get("width", 8),
+            # A specification value table (Table 6.18) has no width.
+            "width": register.get("width") if is_object else register.get("width", 8),
+            # A value table's key column heading and values; None and {} otherwise.
+            "key_name": register.get("key_name"),
+            "values": dict(register.get("values") or {}),
+            # The first byte of a variable-length last field ('N-4' -> 4), else None.
+            # Whether any field carries the Static column; Table 6.55 has none.
+            "has_static": any("static" in f for f in raw_fields),
+            "variable_from": next((int(f["byte_field"].split("-")[1]) for f in raw_fields
+                                   if "bit_field" not in f and str(f.get("byte_field", "")).startswith("N-")), None),
             "reset": register.get("reset") if is_object else register.get("reset", "0h"),
             "source_page": register.get("source_page"),
             "table": register.get("table"),
@@ -435,10 +448,34 @@ def object_title(key: str, reg_info: Dict[str, Any]) -> str:
     return f"{key} (Table {reg_info['table']})" if reg_info.get("table") else key
 
 
+def object_size(reg_info: Dict[str, Any]) -> str:
+    """'32 bits (4 bytes)'; for a variable-length object, its fixed part and where the
+    variable field starts; for a value table, its number of values."""
+    if reg_info["width"] is None:
+        return f"value table, {len(reg_info['values'])} values"
+    size = format_width(reg_info["width"])
+    if reg_info["variable_from"] is not None:
+        size += f" fixed, then a variable-length field from byte {reg_info['variable_from']}"
+    return size
+
+
 def object_details(reg_info: Dict[str, Any]) -> str:
-    """Width, aliases, and source lines for a data object, each ending in a newline."""
+    """Width, aliases, and source lines for a data object, each ending in a newline.
+    A value table has no Width line; a table without a Static column says so."""
+    width = f"Width: {object_size(reg_info)}\n" if reg_info["width"] is not None else ""
     aliases = f"Aliases: {', '.join(reg_info['aliases'])}\n" if reg_info["aliases"] else ""
-    return f"Width: {format_width(reg_info['width'])}\n{aliases}{source_line(reg_info)}"
+    static = ("Static: the table has no Static column\n"
+              if reg_info["width"] is not None and not reg_info["has_static"] else "")
+    return f"{width}{aliases}{static}{source_line(reg_info)}"
+
+
+def object_body(reg_info: Dict[str, Any]) -> str:
+    """A data object's fields, or a value table's values ('Values (PDO Peak Current Field):')."""
+    if reg_info["width"] is None:
+        values = "\n".join(f"  • {key}: {text}" for key, text in reg_info["values"].items())
+        return f"Values ({reg_info['key_name']}):\n{values}"
+    fields_text = "\n".join(f"  • {f}" for f in reg_info["fields"])
+    return f"Bit Fields:\n{fields_text}"
 
 
 def register_key(name: str) -> str:
@@ -760,7 +797,9 @@ def registers_index_resource() -> str:
         first_line = reg_info["description"].split("\n")[0].split(".")[0].strip()
         if IS_SPECIFICATION:
             summary = f": {first_line}" if first_line else ""
-            lines.append(f"  {reg_name} (Table {reg_info['table']}, {reg_info['width']} bits){summary}")
+            size = (f"{reg_info['width']} bits" if reg_info["width"] is not None and reg_info["variable_from"] is None
+                    else object_size(reg_info))
+            lines.append(f"  {reg_name} (Table {reg_info['table']}, {size}){summary}")
             continue
         lines.append(f"  {reg_name} ({reg_info['address']}, {reg_info['width']} bits): {first_line}")
     return "\n".join(lines)
@@ -781,10 +820,9 @@ def register_resource(reg_name: str) -> str:
     reg_info = REGISTERS[key]
     if IS_SPECIFICATION:
         description = f"Description: {reg_info['description']}\n\n" if reg_info["description"] else "\n"
-        fields_text = "\n".join(f"  • {f}" for f in reg_info["fields"])
         return (f"{DEVICE_NAME} {object_title(key, reg_info)}\n\n"
                 f"{object_details(reg_info)}{description}"
-                f"Bit Fields:\n{fields_text}\n")
+                f"{object_body(reg_info)}\n")
 
     # Derive class and variable names from CLASS_PREFIX + normalized key
     title_key = key.title().replace("_", "")
@@ -870,13 +908,12 @@ def search_register(query: str) -> str:
     for reg_name, reg_info in REGISTERS.items():
         if IS_SPECIFICATION:
             if matches_object(query, reg_name, reg_info):
-                fields_text = "\n".join(f"  • {f}" for f in reg_info["fields"])
                 description = f"{reg_info['description']}\n\n" if reg_info["description"] else "\n"
                 results.append(
                     f"**{object_title(reg_name, reg_info)}**\n"
                     f"{object_details(reg_info)}"
                     f"{description}"
-                    f"Bit Fields:\n{fields_text}"
+                    f"{object_body(reg_info)}"
                 )
             continue
         if (q in reg_name
@@ -923,6 +960,11 @@ def explain_bitfield(register: str, field: str) -> str:
 
     reg_info = REGISTERS[key]
     is_object = IS_SPECIFICATION
+    if is_object and reg_info["width"] is None:
+        # A value table has values, not fields: show them all.
+        return (f"**{object_title(key, reg_info)}** is a value table: it lists the values of a field "
+                f"defined elsewhere and has no bit fields of its own.\n\n"
+                f"{source_line(reg_info)}\n{object_body(reg_info)}")
     indexes = [i for i, f in enumerate(reg_info["fields"]) if field.lower() in f.lower()]
     note = ""
 
@@ -986,7 +1028,7 @@ def list_registers() -> str:
         lines = [f"{DEVICE_NAME} data objects ({len(REGISTERS)})" + (f", source: {source}" if source else "")]
         for reg_name, reg_info in sorted(REGISTERS.items(), key=lambda kv: table_sort_key(kv[1]["table"])):
             page = f", p.{reg_info['source_page']}" if reg_info.get("source_page") else ""
-            lines.append(f"  Table {reg_info['table']}  {reg_name}  {format_width(reg_info['width'])}{page}")
+            lines.append(f"  Table {reg_info['table']}  {reg_name}  {object_size(reg_info)}{page}")
         return "\n".join(lines)
     lines = [f"{DEVICE_NAME} registers ({len(REGISTERS)})" + (f", source: {source}" if source else "")]
     for reg_name, reg_info in sorted(REGISTERS.items(), key=lambda kv: int(kv[1]["address"], 16)):
@@ -1034,7 +1076,7 @@ def get_register(name: str) -> str:
             f"**{object_title(key, reg_info)}**\n\n"
             f"{object_details(reg_info)}"
             f"{description}"
-            f"Bit Fields:\n{fields_text}"
+            f"{object_body(reg_info)}"
         )
     return (
         f"**{key} Register**\n\n"

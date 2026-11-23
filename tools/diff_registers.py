@@ -6,9 +6,10 @@ or to see what changed between two revisions of a document (run
 extract_registers.py on each and diff the results).
 
 Device registers are matched by offset, specification data objects by table
-number, and fields and sub-fields by bit range. For data objects it also reports
-changes to aliases, the Static column, byte ranges, values by context, and
-sub-fields. Prose changes are counted rather than printed unless --prose is given.
+number, and fields and sub-fields by bit range (a variable-length field by its
+'N-4' byte range). For data objects it also reports changes to aliases, the
+Static column, byte ranges, values by context, sub-fields, and a value table's
+key column and values. Prose changes are counted rather than printed unless --prose is given.
 
 Usage:
   uv run --group tools tools/diff_registers.py OLD.json NEW.json [--prose]
@@ -23,7 +24,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from table_numbers import table_sort_key  # noqa: E402
-from validate_registers import bits, hex_value, norm_name, norm_prose, norm_spec_prose, similarity  # noqa: E402
+from validate_registers import (  # noqa: E402
+    bits, field_range, hex_value, norm_name, norm_prose, norm_spec_prose, range_text, similarity)
 
 PROSE_SAME = 0.97
 
@@ -129,6 +131,13 @@ def _object_parts(f: dict, g: dict, show_prose: bool) -> tuple[list[str], int]:
     return parts, reworded
 
 
+def _size(r: dict) -> str:
+    """'32 bits, 2 fields', or '4 values' for a value table."""
+    if "fields" not in r and "values" in r:
+        return f"{len(r['values'])} values"
+    return f"{r['width']} bits, {len(r['fields'])} fields"
+
+
 def diff(old: dict, new: dict, show_prose: bool) -> list[str]:
     out = [f"old: {_doc(old)}", f"new: {_doc(new)}", ""]
     a = {_key(r): r for r in old.get("registers", [])}
@@ -140,7 +149,7 @@ def diff(old: dict, new: dict, show_prose: bool) -> list[str]:
     noun = "Data objects" if entries and all("offset" not in r for r in entries) else "Registers"
     if added:
         out.append(f"{noun} added ({len(added)}):")
-        out += [f"  + {_label(r):>4} {r['name']} ({r['width']} bits, {len(r['fields'])} fields)" for r in added]
+        out += [f"  + {_label(r):>4} {r['name']} ({_size(r)})" for r in added]
     if removed:
         out.append(f"{noun} removed ({len(removed)}):")
         out += [f"  - {_label(r):>4} {r['name']}" for r in removed]
@@ -163,14 +172,20 @@ def diff(old: dict, new: dict, show_prose: bool) -> list[str]:
             if show_prose:
                 lines.append(f"description: {ra.get('description', '')!r}\n      -> {rb.get('description', '')!r}")
 
-        fa = {bits(f["bit_field"]): f for f in ra.get("fields", [])}
-        fb = {bits(f["bit_field"]): f for f in rb.get("fields", [])}
+        if ra.get("key_name") != rb.get("key_name"):
+            lines.append(f"key_name: {ra.get('key_name')!r} -> {rb.get('key_name')!r}")
+        value_parts = _value_parts(ra.get("values"), rb.get("values"), "values", as_written=True)
+        if value_parts:
+            lines.append("; ".join(value_parts))
+
+        fa = {field_range(f): f for f in ra.get("fields", [])}
+        fb = {field_range(f): f for f in rb.get("fields", [])}
         for rng in sorted(set(fa) | set(fb), reverse=True):
-            label = f"[{rng[0]}-{rng[1]}]"
+            label = f"[{range_text(rng)}]"
             f, g = fa.get(rng), fb.get(rng)
             if f is None:
-                if "static" in g:
-                    lines.append(f"+ field {label} {g['name']} static {g['static']}")
+                if "offset" not in rb:
+                    lines.append(f"+ field {label} {g['name']}" + (f" static {g['static']}" if "static" in g else ""))
                 else:
                     lines.append(f"+ field {label} {g['name']} {g.get('access_type')} reset {g.get('reset')}")
                 continue

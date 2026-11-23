@@ -116,10 +116,15 @@ Never invent a bit position, value, or table. The parser reads them from the PDF
    `aliases` from the abbreviation in a table title. Do not edit the output by hand:
    the validator compares it, aliases included, with a fresh extraction, so a missing
    alias or a wrong field is a parser fix. The parser recognises the header row by role
-   (`Bit(s)` or `Byte(s)`, then a name column, then `Static`, then `Description`). A
-   table without a Static column, or with a row whose first cell is not a fixed range
-   (such as a variable-length `N...4` row), is reported as a problem and
-   `extract_registers.py` exits 1. Column positions come from the shaded rectangle
+   (`Bit(s)` or `Byte(s)`, then a name column, then `Static`, then `Description`). It
+   also reads three other layouts, each described under Specification data format in
+   `AGENTS.md`: a header without a Static column when the page draws its three header
+   cells (fields without `static`), a header of two drawn cells, a key column and
+   `Description`, as a value table (`key_name` and `values`, no bits), and a
+   variable-length `N...4` row in a Byte(s) table as the last field (`"byte_field":
+   "N-4"`, no `bit_field`). Any other header layout, a first cell that is no range, or a
+   row after a variable-length row is reported as a problem, and `extract_registers.py`
+   exits 1. Column positions come from the shaded rectangle
    behind each header cell, so a header whose words are centred over left-aligned rows
    (the USB PD APDO tables 6.13 to 6.17, and 6.32) is read like any other; a page that
    draws no header rectangles falls back to the header words, which is right only for

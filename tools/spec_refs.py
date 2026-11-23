@@ -111,6 +111,8 @@ class SpecLinks:
             if t not in self.objects:
                 raise ValueError(f"{label} names Table {t}, which {spec} does not serve")
             width = self.objects[t].get("width")
+            if "fields" not in self.objects[t]:
+                raise ValueError(f"{label} names Table {t}, a value table with no bits to map")
             if not isinstance(width, int) or ohi >= width:
                 raise ValueError(f"{label}: object_bits {ref['object_bits']!r} lie outside "
                                  f"Table {t}, which is {width} bits wide")
@@ -209,6 +211,8 @@ class SpecLinks:
         """Every field and sub-field: hi, lo, label, reserved, byte_field, top (a field, not a sub-field)."""
         parts = []
         for field in self.objects[table]["fields"]:
+            if "bit_field" not in field:
+                continue  # a variable-length field has no fixed bits for a register to land on
             fhi, flo = span(field["bit_field"])
             parts.append({"hi": fhi, "lo": flo, "label": field["name"], "top": True,
                           "reserved": field["name"] == "Reserved", "byte_field": field.get("byte_field")})
