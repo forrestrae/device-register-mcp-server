@@ -256,6 +256,610 @@
         }
       ],
       "status": "open"
+    },
+    {
+      "id": "16h-xml-reset",
+      "document": "TOOL_XML_0.8",
+      "page": 21,
+      "register": "16h",
+      "check": "tool-xml",
+      "kind": "reset",
+      "severity": "S3-Minor",
+      "summary": "16h Interrupt Mask for I2Ct_IRQ: Ready for Patch and Patch Loaded reset 0h in the TRM, tool default 1h",
+      "description": "SLVUCR8B Table 3-9, page 21, gives bits 81 (Ready for Patch) and 80 (Patch Loaded) a reset of 0h. Tool XML v0.8 GUI_Default (Port1) is 1 for intmask1_readyforpatch_81_1 and intmask1_patchloaded_80_1. The 4S_VAPCELL_F60 board image holds 1 in both bits, matching the tool. The TRM reset is the power-on value; the tool default is what TI's Application Customization Tool writes into a configuration image. The merged data keeps the TRM reset as reset and serves the XML value as tool_default.",
+      "evidence": [
+        {
+          "page": 21,
+          "text": "81 Ready for Patch R/W 0h"
+        },
+        {
+          "page": 21,
+          "text": "80 Patch Loaded R/W 0h"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "1Ah-xml-values",
+      "document": "TOOL_XML_0.8",
+      "page": 25,
+      "register": "1Ah",
+      "check": "tool-xml",
+      "kind": "values",
+      "severity": "S2-Major",
+      "summary": "1Ah Status: Connection State 2h and 5h, and five other value tables, differ between the TRM and the tool XML",
+      "description": "SLVUCR8B Table 3-11, page 25, against tool XML v0.8 register 0x1A. The material differences are in Connection State (bits 3-1): the TRM gives 2h = Corrosion Mitigaion (Ra/Ra) and 5h = Debug connection (Rp/Rp), while the XML gives 2h = Audio connection (Ra/Ra) and 5h = Reserved. The TRM also lists 3h as Debug connection (Rd/Rd), so its 5h duplicates a debug connection the XML does not have. The other differences are wording: SOC Ack Timeout (bit 30) 0h/1h; Acting as Legacy (bits 25-24) 0h to 3h, where the XML adds that the controller will not respond to USB PD traffic; USB Host Present (bits 23-22) 0h to 3h, which the XML describes by who provides VBUS and whether the partner is a PD device; VBUS Status 2h (XML adds per the USB PD negotiated value); and Port Role 0h (XML adds or port is disabled/disconnected). The merged data keeps the TRM text.",
+      "evidence": [
+        {
+          "page": 25,
+          "text": "2h = Corrosion Mitigaion (Ra/Ra)"
+        },
+        {
+          "page": 25,
+          "text": "5h = Debug connection (Rp/Rp)"
+        },
+        {
+          "page": 25,
+          "text": "3h = Debug connection (Rd/Rd)"
+        },
+        {
+          "page": 25,
+          "text": "0h = No host present"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "26h-xml-values",
+      "document": "TOOL_XML_0.8",
+      "page": 27,
+      "register": "26h",
+      "check": "tool-xml",
+      "kind": "values",
+      "severity": "S3-Minor",
+      "summary": "26h Power Path Status: Power Source, PP1 Switch, and PPCable1 Switch value text differs; TRM lists Power Source 3h",
+      "description": "SLVUCR8B Table 3-12, page 27, against tool XML v0.8 register 0x26. Power Source (bits 39-38): TRM 2h is PD Controller is powered from VBUS, XML 2h is Dead Battery flag is set (PD Controller is powered from VBUS); the TRM lists 3h = Reserved, the XML has no 3h. PP1 Switch (bits 8-6) 2h: the XML drops (system output). PPCable1 Switch (bits 1-0): XML 1h adds that the controller waits for the PP5V pin to go high, and 2h and 3h drop (system output). Wording only; the merged data keeps the TRM text.",
+      "evidence": [
+        {
+          "page": 27,
+          "text": "2h = PD Controller is powered from VBUS"
+        },
+        {
+          "page": 27,
+          "text": "2h = PP1 switch enabled (system output)"
+        },
+        {
+          "page": 27,
+          "text": "1h = PP_CABLE1 switch currently disabled"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "27h-xml-width",
+      "document": "TOOL_XML_0.8",
+      "page": 28,
+      "register": "27h",
+      "check": "tool-xml",
+      "kind": "width",
+      "severity": "S3-Minor",
+      "summary": "27h Global System Configuration: TRM layout is 116 bits, the XML record and board image are 14 bytes (112 bits)",
+      "description": "SLVUCR8B Table 3-13, page 28, places RESERVED at bits 115-24, so the register is 116 bits, which is not a whole number of bytes. Tool XML v0.8 gives Byte_Length 14 (112 bits), and the 27h record in the 4S_VAPCELL_F60 board image is 14 bytes. The merged data uses 112 bits and clips the TRM RESERVED field at bit 111.",
+      "evidence": [
+        {
+          "page": 28,
+          "text": "115-24 RESERVED R/W 0h Reserved"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "27h-xml-values",
+      "document": "TOOL_XML_0.8",
+      "page": 28,
+      "register": "27h",
+      "check": "tool-xml",
+      "kind": "values",
+      "severity": "S3-Minor",
+      "summary": "27h Global System Configuration: PP3 Config and ILIM Over Shoot value text differs; TRM lists ILIM Over Shoot 3h = 500 mA",
+      "description": "SLVUCR8B Table 3-13, page 28, against tool XML v0.8 register 0x27. PP3 Config (bits 18-16) 1h to 5h: the TRM says PP3 is a Source, Sink, bi-directional, and waits for 'SRDY'; the XML says PP3 configured for Sink (input) and Source (output) and will wait for SYS_RDY before closing the switch. ILIM Over Shoot (bits 15-14): the TRM gives margins of at least 100 and 200 mA and 3h = Overshoot margin of at least 500 mA; the XML Scale_Units give 0, 100, and 200 mA only, so the tool cannot select 3h. The merged data keeps the TRM values, including 3h.",
+      "evidence": [
+        {
+          "page": 28,
+          "text": "3h = PP3 is sink but waits for 'SRDY'"
+        },
+        {
+          "page": 28,
+          "text": "3h = Overshoot margin of at least 500 mA"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "28h-xml-values",
+      "document": "TOOL_XML_0.8",
+      "page": [
+        29,
+        30
+      ],
+      "register": "28h",
+      "check": "tool-xml",
+      "kind": "values",
+      "severity": "S2-Major",
+      "summary": "28h Port Configuration: VBUS OVP Usage 0h and 3h read as slew rates in the TRM and as 100% and 114% in the XML",
+      "description": "SLVUCR8B Table 3-14, page 29, describes VBUS OVP Usage (bits 17-16) as the percentage of the computed OVP threshold and gives 1h = 105% and 2h = 111%, but 0h = 0.41 V/ms (typical) and 3h = 3.39 V/ms (typical), which are slew rates and do not fit the field. Tool XML v0.8 gives 0h = 100% and 3h = 114%, consistent with the field description. The other differences are wording: OVP for PP5V (bits 21-20) adds (typical) to each setting in the XML, and TypeC State machine (bits 1-0, page 30) 3h is Disabled in the TRM and Type-C state-machine is disabled (CC pins are high-z) in the XML. The merged data keeps the TRM text.",
+      "evidence": [
+        {
+          "page": 29,
+          "text": "0h = 0.41 V/ms (typical)"
+        },
+        {
+          "page": 29,
+          "text": "3h = 3.39 V/ms (typical)"
+        },
+        {
+          "page": 29,
+          "text": "1h = 105%"
+        },
+        {
+          "page": 30,
+          "text": "3h = Disabled"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "29h-xml-values",
+      "document": "TOOL_XML_0.8",
+      "page": 31,
+      "register": "29h",
+      "check": "tool-xml",
+      "kind": "values",
+      "severity": "S2-Major",
+      "summary": "29h Port Control: Charger Detect Enable 2h is proprietary chargers in the TRM and Reserved do not use in the XML",
+      "description": "SLVUCR8B Table 3-15, page 31, against tool XML v0.8 register 0x29. Charger Detect Enable (bits 31-30): TRM 2h = Detect proprietary chargers only, XML 2h = Reserved do not use; TRM 1h adds only. Charger Advertise Enable (bits 28-26): TRM 0h = BC 1.2 SDP only, XML 0h = Do not emulate any legacy charger; the XML names the reserved values 3h, 4h, and 7h Reserved1, Reserved2, and Reserved3. Unconstrained Power (bit 19): the TRM says no / present, the XML says whether the system maximal power can be completely depleted. The merged data keeps the TRM text.",
+      "evidence": [
+        {
+          "page": 31,
+          "text": "2h = Detect proprietary chargers only"
+        },
+        {
+          "page": 31,
+          "text": "0h = BC 1.2 SDP only"
+        },
+        {
+          "page": 31,
+          "text": "0h = No unconstrained power"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "2Dh-xml-values",
+      "document": "TOOL_XML_0.8",
+      "page": 33,
+      "register": "2Dh",
+      "check": "tool-xml",
+      "kind": "values",
+      "severity": "S2-Major",
+      "summary": "2Dh Boot Flags: Patch Config Source 1h to 4h exist only in the XML, and 7h is Reserved in the TRM but SRAM in the XML",
+      "description": "SLVUCR8B Table 3-16, page 33, lists Patch Config Source (bits 31-29) values 0h, 5h, 6h, and 7h = Reserved. Tool XML v0.8 field bootstatus_patchconfigsource_29_3 also lists 1h to 4h (source-only and sink-only default configurations 0 and 1) and gives 7h = A configuration has been loaded from SRAM. The merged data keeps the TRM text for 0h, 5h, 6h, and 7h and adds 1h to 4h from the XML.",
+      "evidence": [
+        {
+          "page": 33,
+          "text": "7h = Reserved"
+        },
+        {
+          "page": 33,
+          "text": "5h = A configuration has been loaded from EEPROM"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "32h-xml-reset",
+      "document": "TOOL_XML_0.8",
+      "page": 36,
+      "register": "32h",
+      "check": "tool-xml",
+      "kind": "reset",
+      "severity": "S3-Minor",
+      "summary": "32h Transmit Source Capabilities: PDO 2 to 4 voltage and current reset 0h or 2Ch in the TRM, tool defaults 5 V to 20 V",
+      "description": "SLVUCR8B Table 3-19, page 36, gives TX Source PDO 4 and PDO 3 a reset of 0h and PDO 2 a reset of 2Ch. Tool XML v0.8 GUI_Default (Port1) for the Fixed PDO sub-fields is PDO 2 Voltage B4h (9 V) and Maximum Current 12Ch (3 A), PDO 3 Voltage 12Ch (15 V) and Maximum Current 12Ch, and PDO 4 Voltage 190h (20 V) and Maximum Current 12Ch. The 4S_VAPCELL_F60 board image holds exactly the tool defaults. The TRM reset is the power-on value; the tool default is what TI's Application Customization Tool writes into a configuration image. The merged data keeps the TRM reset as reset and serves the XML value as tool_default.",
+      "evidence": [
+        {
+          "page": 36,
+          "text": "87-56 TX Source PDO 2 R/W 2Ch"
+        },
+        {
+          "page": 36,
+          "text": "119-88 TX Source PDO 3 R/W 0h"
+        },
+        {
+          "page": 36,
+          "text": "151-120 TX Source PDO 4 R/W 0h"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "32h-xml-values",
+      "document": "TOOL_XML_0.8",
+      "page": 36,
+      "register": "32h",
+      "check": "tool-xml",
+      "kind": "values",
+      "severity": "S3-Minor",
+      "summary": "32h Transmit Source Capabilities: Power Path for PDO 1 names PP5V and PP_EXT in the TRM, PP1 and PP3 in the XML",
+      "description": "SLVUCR8B Table 3-19, page 36, gives Power Path for PDO 1 (bits 9-8) 0h = PP5V is used for this PDO and 2h = PP_EXT is used for this PDO. Tool XML v0.8 field txsourcecaps_powerpathforpdo1_8_2 gives 0h = PP1 Source this PDO, 2h = PP3 Source this PDO, and lists 1h and 3h as Reserved. The TRM itself uses PP3 in 26h and 27h (PP3 Config), so PP_EXT here is the inconsistent name. The board image holds 2h. The merged data keeps the TRM text and adds the XML's Reserved 1h and 3h.",
+      "evidence": [
+        {
+          "page": 36,
+          "text": "0h = PP5V is used for this PDO"
+        },
+        {
+          "page": 36,
+          "text": "2h = PP_EXT is used for this PDO"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "33h-xml-reset",
+      "document": "TOOL_XML_0.8",
+      "page": 37,
+      "register": "33h",
+      "check": "tool-xml",
+      "kind": "reset",
+      "severity": "S3-Minor",
+      "summary": "33h Transmit Sink Capabilities: PDO 3 and 4 reset 0h in the TRM, tool defaults 15 V and 20 V at 3 A",
+      "description": "SLVUCR8B Table 3-20, page 37, composes a register reset of 002D12C3601912C04h, which leaves TX Sink PDO 3 and PDO 4 at 0h. Tool XML v0.8 GUI_Default (Port1) is PDO 3 Voltage 12Ch (15 V) and Operating Current 12Ch (3 A), and PDO 4 Voltage 190h (20 V) and Operating Current 12Ch. The 4S_VAPCELL_F60 board image holds the tool defaults. The TRM reset is the power-on value; the tool default is what TI's Application Customization Tool writes into a configuration image. The merged data keeps the TRM reset as reset and serves the XML value as tool_default.",
+      "evidence": [
+        {
+          "page": 37,
+          "text": "002D12C3601912C04h]"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "35h-xml-width",
+      "document": "TOOL_XML_0.8",
+      "page": 39,
+      "register": "35h",
+      "check": "tool-xml",
+      "kind": "width",
+      "severity": "S2-Major",
+      "summary": "35h Active RDO Contract: TRM width is 128 bits, the XML Byte_Length is 15 (120 bits)",
+      "description": "SLVUCR8B Table 3-22, page 39, defines 35h as 128 bits with RequestedRDO at bits 127-96. Tool XML v0.8 gives register 0x35 Byte_Length 15 (120 bits). The TPS25751 library reads 16 bytes (TPS25751RegisterAddress.h, ACTIVE_RDO_CONTRACT). The merged data keeps 128 bits. See 35h-xml-extent for the field that reaches past the XML length.",
+      "evidence": [
+        {
+          "page": 39,
+          "text": "127-96 RequestedRDO R 0h"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "35h-xml-extent",
+      "document": "TOOL_XML_0.8",
+      "page": 39,
+      "register": "35h",
+      "check": "tool-xml",
+      "kind": "extent",
+      "severity": "S2-Major",
+      "summary": "35h Active RDO Contract: XML field RequestedRDO reaches bit 127, past its own Byte_Length of 15",
+      "description": "Tool XML v0.8 register 0x35 has Byte_Length 15 (bits 119-0), but its field activecontractrdo_requestedrdo_96_32 has Offset 96 and Bit_Length 32, so it ends at bit 127. The XML is inconsistent with itself; the TRM (Table 3-22, page 39) and the 16-byte hardware read agree on 128 bits, so Byte_Length should be 16.",
+      "evidence": [
+        {
+          "page": 39,
+          "text": "127-96 RequestedRDO R 0h"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "37h-xml-values",
+      "document": "TOOL_XML_0.8",
+      "page": 41,
+      "register": "37h",
+      "check": "tool-xml",
+      "kind": "values",
+      "severity": "S3-Minor",
+      "summary": "37h Autonegotiate Sink: auto-compute and capability-mismatch value text differs",
+      "description": "SLVUCR8B Table 3-23, page 41, against tool XML v0.8 register 0x37. Auto Compute Sink Max Voltage (bit 5), Auto Compute Sink Min Voltage (bit 4), and Auto Compute Sink Min Power (bit 2): the TRM says Provided by host / Computed by PD controller, the XML says whether the controller computes ANMaxVoltage, ANMinVoltage (set to 4.75V), or ANSinkMinRequiredPower. No Capabality Mismatch (bit 3): the TRM says mismatch enabled / disabled, the XML says whether the capability mismatch bit is asserted. The meanings agree; the merged data keeps the TRM text.",
+      "evidence": [
+        {
+          "page": 41,
+          "text": "0h = Provided by host"
+        },
+        {
+          "page": 41,
+          "text": "1h = Capability mismatch disabled"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "3Fh-xml-values",
+      "document": "TOOL_XML_0.8",
+      "page": 43,
+      "register": "3Fh",
+      "check": "tool-xml",
+      "kind": "values",
+      "severity": "S3-Minor",
+      "summary": "3Fh Power Status: TypeC Current 3h and SourceSink value text differs",
+      "description": "SLVUCR8B Table 3-24, page 43, against tool XML v0.8 register 0x3F. TypeC Current (bits 3-2) 3h: TRM Explicit PD contract sets current, XML PD contract negotiated. SourceSink (bit 1): TRM 0h = Connection requests power and 1h = Connection provides power (PD Controller as sink); XML 0h = PD Controller as source and 1h = PD Controller as sink. The TRM text describes the connection, the XML the controller, and the two agree; the merged data keeps the TRM text.",
+      "evidence": [
+        {
+          "page": 43,
+          "text": "0h = Connection requests power"
+        },
+        {
+          "page": 43,
+          "text": "3h = Explicit PD contract sets current"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "40h-xml-values",
+      "document": "TOOL_XML_0.8",
+      "page": [
+        44,
+        45
+      ],
+      "register": "40h",
+      "check": "tool-xml",
+      "kind": "values",
+      "severity": "S2-Major",
+      "summary": "40h PD Status: Hard Reset Details 1h to 12h are described differently, and Bh and 10h are Reserved only in the TRM",
+      "description": "SLVUCR8B Table 3-25, pages 44 and 45, against tool XML v0.8 register 0x40. Hard Reset Details (bits 21-16): the TRM describes each value by the timeout or event that caused it; the XML names the policy-engine state (DischargeFailed, NoResponseTimeOut, SendSoftReset, Sink_SelectCapability, and so on). The TRM gives Bh = Reserved and 10h = Reserved, the XML gives Bh = SourceOnTimeout and 10h = FRS failure. 1h is Received from Port Partner in the TRM and Required by the policy engine (signaling sent by far end) in the XML. Soft Reset Details (bits 12-8): the TRM lists 2h and 3h as Reserved, the XML omits them, and 4h, 10h, 15h, and 16h are worded differently. CC Pullup (bits 3-2): the XML drops (SinkTxNG) and (SinkTxOK). The merged data keeps the TRM text.",
+      "evidence": [
+        {
+          "page": 44,
+          "text": "Bh = Reserved"
+        },
+        {
+          "page": 44,
+          "text": "10h = Reserved"
+        },
+        {
+          "page": 44,
+          "text": "1h = Received from Port Partner"
+        },
+        {
+          "page": 45,
+          "text": "2h = Reserved"
+        },
+        {
+          "page": 45,
+          "text": "2h = 1.5 A (SinkTxNG)"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "48h-xml-values",
+      "document": "TOOL_XML_0.8",
+      "page": 47,
+      "register": "48h",
+      "check": "tool-xml",
+      "kind": "values",
+      "severity": "S3-Minor",
+      "summary": "48h Received SOP Identity Data Object: Response Type 0h and 3h value text differs",
+      "description": "SLVUCR8B, page 47, Response Type (bits 7-6): TRM 0h = SOP Discover Identity REQ not sent or pending, XML says request; TRM 3h = Responder BUSY received, XML adds (PD Controller will retry). Wording only; the merged data keeps the TRM text.",
+      "evidence": [
+        {
+          "page": 47,
+          "text": "0h = SOP Discover Identity REQ not sent or pending"
+        },
+        {
+          "page": 47,
+          "text": "3h = Responder BUSY received"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "5Ch-xml-field-name",
+      "document": "TOOL_XML_0.8",
+      "page": 48,
+      "register": "5Ch",
+      "check": "tool-xml",
+      "kind": "field-name",
+      "severity": "S3-Minor",
+      "summary": "5Ch IO Config: the XML names all 11 GPIO event fields GPIO Mapped Event; the TRM numbers them",
+      "description": "SLVUCR8B Table 3-28, page 48, names the 8-bit event fields GPIO 0 Mapped Event to GPIO 12 Mapped Event (bits 295-288 to 391-384; GPIO 8 and 9 are absent from both). Tool XML v0.8 names each of them GPIO Mapped Event and carries the pin number only in the enclosing group (GPIO 0 to GPIO 12) and the Field_ID (gpioconfig_gpio0event_288_8 and so on). The display name alone does not identify the field. The merged data keeps the TRM names.",
+      "evidence": [
+        {
+          "page": 48,
+          "text": "391-384 GPIO 12 Mapped Event"
+        },
+        {
+          "page": 48,
+          "text": "295-288 GPIO 0 Mapped Event"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "5Ch-xml-reset",
+      "document": "TOOL_XML_0.8",
+      "page": 48,
+      "register": "5Ch",
+      "check": "tool-xml",
+      "kind": "reset",
+      "severity": "S3-Minor",
+      "summary": "5Ch IO Config: GPIO 10 pull-up and open-drain bits reset 0h in the TRM, tool default 1h",
+      "description": "SLVUCR8B Table 3-28, page 48, gives Internal Pull Up Enable (bits 204-192) and Open Drain Output Enable (bits 108-96) a reset of 0h. Tool XML v0.8 GUI_Default is 1 for the GPIO 10 bits, gpioconfig_gpiopuen_202_1 (bit 202) and gpioconfig_gpiooden_106_1 (bit 106). The 4S_VAPCELL_F60 board image holds 1 in both bits. The TRM reset is the power-on value; the tool default is what TI's Application Customization Tool writes into a configuration image. The merged data keeps the TRM reset as reset and serves the XML value as tool_default.",
+      "evidence": [
+        {
+          "page": 48,
+          "text": "204-192 Internal Pull Up Enable R 0h"
+        },
+        {
+          "page": 48,
+          "text": "108-96 Open Drain Output Enable R 0h"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "5Ch-xml-unresolved-path",
+      "document": "TOOL_XML_0.8",
+      "page": 48,
+      "register": "5Ch",
+      "check": "tool-xml",
+      "kind": "unresolved-path",
+      "severity": "S3-Minor",
+      "summary": "5Ch IO Config: XML alert on GPIO 0 Mapped Event refers to a field TBT Controller Type that v0.8 does not define",
+      "description": "Tool XML v0.8 field gpioconfig_gpio0event_288_8 has two Alert entries (events 38 and 40, retimer force power) whose IF and Corrective_Action name [Global System Configuration:TBT Controller Type]. Register 0x27 in v0.8 has no field of that name, and no other register defines it, so the tool cannot evaluate the check. XML-internal; the TRM has no corresponding text. The merged data serves the alert text verbatim.",
+      "status": "open"
+    },
+    {
+      "id": "5Ch-xml-duplicate-field-id",
+      "document": "TOOL_XML_0.8",
+      "page": 48,
+      "register": "5Ch",
+      "check": "text",
+      "severity": "S3-Minor",
+      "summary": "5Ch IO Config: two XML fields share Field_ID gpioconfig_gpiooden_97_1",
+      "description": "Tool XML v0.8 register 0x5C, group GPIO 1, has two fields at Offset 97, Bit_Length 1 with the same Field_ID gpioconfig_gpiooden_97_1: Open Drain Output Enable and HPD Open Drain Output Enable. A Field_ID is meant to be unique. The merged data keys the second one gpioconfig_gpiooden_97_1_2. The validator does not report this (recorded as check text). The TRM page 48 field is Open Drain Output Enable, bits 108-96.",
+      "evidence": [
+        {
+          "page": 48,
+          "text": "108-96 Open Drain Output Enable R 0h"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "70h-xml-name",
+      "document": "TOOL_XML_0.8",
+      "page": 52,
+      "register": "70h",
+      "check": "tool-xml",
+      "kind": "name",
+      "severity": "S3-Minor",
+      "summary": "70h Sleep Control: the XML register name adds Register",
+      "description": "SLVUCR8B, page 52, names 70h Sleep Control. Tool XML v0.8 Display_Name is Sleep Control Register; 7Bh also adds the word. The merged data keeps the TRM name.",
+      "evidence": [
+        {
+          "page": 52,
+          "text": "Sleep Control Register (Offset = 70h)"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "70h-xml-values",
+      "document": "TOOL_XML_0.8",
+      "page": 52,
+      "register": "70h",
+      "check": "tool-xml",
+      "kind": "values",
+      "severity": "S3-Minor",
+      "summary": "70h Sleep Control: Sleep Time 3h = Reserved is in the TRM only",
+      "description": "SLVUCR8B, page 52, lists Sleep Time (bits 2-1) values 0h = Reserved, 1h = 100 ms, 2h = 1000 ms, and 3h = Reserved. Tool XML v0.8 field sleepconfig_sleeptime_1_2 lists 0h to 2h only. The merged data keeps the TRM values.",
+      "evidence": [
+        {
+          "page": 52,
+          "text": "3h = Reserved"
+        },
+        {
+          "page": 52,
+          "text": "2h = 1000 ms"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "77h-xml-reset",
+      "document": "TOOL_XML_0.8",
+      "page": 54,
+      "register": "77h",
+      "check": "tool-xml",
+      "kind": "reset",
+      "severity": "S3-Minor",
+      "summary": "77h Tx Source Capabilities Extended Data Block: Source PDP reset 0h in the TRM, tool default 15 W",
+      "description": "SLVUCR8B, page 54, gives Source PDP (bits 110-104) a reset of 0h. Tool XML v0.8 GUI_Default is 15 (W), and the tool derives the value from the Source PDOs (Derived, sourcepdp_derived_function). The 4S_VAPCELL_F60 board image holds 3Ch (60 W). The TRM reset is the power-on value; the tool default is what TI's Application Customization Tool writes into a configuration image. The merged data keeps the TRM reset as reset and serves the XML value as tool_default.",
+      "evidence": [
+        {
+          "page": 54,
+          "text": "110-104 Source PDP R/W 0h"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "7Bh-xml-name",
+      "document": "TOOL_XML_0.8",
+      "page": 57,
+      "register": "7Bh",
+      "check": "tool-xml",
+      "kind": "name",
+      "severity": "S3-Minor",
+      "summary": "7Bh Transmitted Battery Status Data Objects (BSDO): the XML register name adds Register",
+      "description": "SLVUCR8B, page 57, names 7Bh Transmitted Battery Status Data Objects (BSDO). Tool XML v0.8 Display_Name adds Register at the end, as for 70h. The merged data keeps the TRM name.",
+      "evidence": [
+        {
+          "page": 57,
+          "text": "Transmitted Battery Status Data Objects (BSDO) Register (Offset = 7Bh)"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "98h-xml-width",
+      "document": "TOOL_XML_0.8",
+      "page": 60,
+      "register": "98h",
+      "check": "tool-xml",
+      "kind": "width",
+      "severity": "S2-Major",
+      "summary": "98h Liquid Detection Configuration: TRM layout is 83 bits, the XML record 11 bytes, and the I2C length byte 12",
+      "description": "SLVUCR8B Table 3-39, page 60, ends the register at bit 82 (Enable Liquid Detection), an 83-bit register. Tool XML v0.8 gives Byte_Length 11 (88 bits), the same as the 98h record in the board image. On hardware the controller's I2C length byte for 98h is 12 (TPS25751RegisterAddress.h, LIQUID_DETECTION_CONFIG, measured 2026-11-18). Three sources give three lengths. The merged data uses width 96 (the I2C read length) with record_bytes 11, and fills bits 95-83 with one generated RESERVED field.",
+      "evidence": [
+        {
+          "page": 60,
+          "text": "Liquid Detection Configuration Register (Offset = 98h)"
+        },
+        {
+          "page": 60,
+          "text": "82 Enable Liquid Detection R/W 0h"
+        }
+      ],
+      "status": "open"
+    },
+    {
+      "id": "47h-xml-flags",
+      "document": "TOOL_XML_0.8",
+      "page": 1,
+      "register": "47h",
+      "check": "tool-xml",
+      "kind": "flags",
+      "severity": "S3-Minor",
+      "summary": "47h Tx Identity: XML RadioButton Scale_Units carry placeholder options A, B, C whose masks do not fit the field",
+      "description": "Tool XML v0.8 register 0x47 (not in the TRM). In both Product Type VDO groups, Alternate Mode (txidentity_alternatemode_107_3 and _171_3, 3 bits) lists A=0x8, B=0x10, C=0x20; Device Capability (txidentity_devicecapability_128_4 and _192_4, 4 bits) lists A=0x10, B=0x20; and Host Capability (txidentity_hostcapability_128_3 and _192_3, 3 bits) lists A=0x8, B=0x10, C=0x20. None of those masks fits its field, and the labels look like template placeholders. The register has no TRM page; page 1 stands in because the issue file requires one.",
+      "status": "open"
+    },
+    {
+      "id": "27h-xml-i2c-threshold-default",
+      "document": "TOOL_XML_0.8",
+      "page": 28,
+      "register": "27h",
+      "check": "text",
+      "severity": "S3-Minor",
+      "summary": "27h I2C EC and I2C 2T Voltage Threshold: XML description says 1.8V by default, its GUI_Default selects 3.3 V",
+      "description": "Tool XML v0.8 fields globalsystemconfig_i2cecvoltagethreshold_40_1 and globalsystemconfig_i2c2svoltagethreshold_41_1 (bits 40 and 41) have the Description This is set to 1.8V by default, but GUI_Default 0x1, which their own Scale_Units label 3.3 V. The 4S_VAPCELL_F60 board image holds 1 in both bits. The bits lie in TRM RESERVED 115-24 (page 28), so the TRM has no text to compare. The validator does not report this (recorded as check text).",
+      "evidence": [
+        {
+          "page": 28,
+          "text": "115-24 RESERVED R/W 0h Reserved"
+        }
+      ],
+      "status": "open"
     }
   ]
 }

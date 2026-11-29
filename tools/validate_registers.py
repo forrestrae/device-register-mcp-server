@@ -16,6 +16,21 @@ Without --pdf, runs checks that need only the JSON:
                 a 64-hex sha256, version, and file; base_registers_file exists and
                 is schema-valid
 
+A registers JSON whose fields carry a key (the merged TPS25751 file) also gets:
+  keys          field keys are unique within a register
+  coverage      sub-fields lie inside their parent
+  reset         tool_default fits the field
+  width         record_bytes is positive and at most width / 8
+  values        flags masks parse, fit the field, and are unique
+  control_type  scale, flags, and scale_units agree with the control_type
+  controls      control keys are unique and do not collide with field keys; every field a
+                control names exists; every `selects` target is a variant; a variant
+                selector is a field or control key
+  tool-xml      (kind unresolved-path) a [Register:Group:Field] path the merge could not
+                resolve, one finding per register
+With --xml, the sidecar files cautions.json and tool_xml_dictionaries.json are checked as
+well (see check_sidecars).
+
 A specification's data objects (entries with no offset, see server.py) skip the
 offset-uniqueness, width, reset, and access-type checks, and add:
   access        a field's static flag, when the table has a Static column, is a
@@ -54,6 +69,15 @@ the manifest's tables with usbif_tables.py instead and checks:
                 normalization (warnings only)
 The leaked-text check also looks for a USB-IF table title or header row in a
 data object's text.
+
+--xml PATH (or --fetch-xml) compares TI's tool register XML with the base TRM data of a
+manifest that has a tool_asset source, and checks that the committed registers_file equals
+merge(base, XML). It reports one finding per register and kind, check "tool-xml" (see
+compare_xml for the kinds, and document_issues.TOOL_XML_KINDS), with the tool XML's source
+id as the document, so a known_document_issues.json entry with that document, check
+"tool-xml", the register, and the kind explains it:
+  uv run --group tools tools/validate_registers.py devices/tps25751/device.json \\
+      --pdf "<TRM>.pdf" --xml devices/tps25751/docs/TPS25751x_D_intel_Register_Detail_V0.8.xml
 
 Usage:
   uv run --group tools tools/validate_registers.py devices/tps25751/device.json \\
@@ -107,17 +131,21 @@ class Finding:
     where: str
     message: str
     page: int | None = None
+    kind: str | None = None  # a "tool-xml" finding's kind (document_issues.TOOL_XML_KINDS)
+    document: str | None = None  # the source id the finding is about, when not the registers JSON's document
 
 
 class Report:
     def __init__(self) -> None:
         self.findings: list[Finding] = []
 
-    def error(self, check: str, where: str, message: str, page: int | None = None) -> None:
-        self.findings.append(Finding("error", check, where, message, page))
+    def error(self, check: str, where: str, message: str, page: int | None = None,
+              kind: str | None = None, document: str | None = None) -> None:
+        self.findings.append(Finding("error", check, where, message, page, kind, document))
 
-    def warn(self, check: str, where: str, message: str, page: int | None = None) -> None:
-        self.findings.append(Finding("warning", check, where, message, page))
+    def warn(self, check: str, where: str, message: str, page: int | None = None,
+             kind: str | None = None, document: str | None = None) -> None:
+        self.findings.append(Finding("warning", check, where, message, page, kind, document))
 
     @property
     def errors(self) -> int:
@@ -394,6 +422,7 @@ def check_structure(data: dict, report: Report) -> None:
     seen_alias: dict[str, str] = {}
     seen_table: dict[str, str] = {}
     _check_alias_names(regs, report)
+    all_groups = group_paths([r for r in regs if "offset" in r])
     for reg in regs:
         label = reg_label(reg)
         off = hex_value(reg.get("offset", ""))
@@ -504,6 +533,8 @@ def check_structure(data: dict, report: Report) -> None:
         gaps = [b for b in range(width) if b not in owner]
         if gaps:
             report.error("coverage", label, f"bits not covered by any field: {_ranges(gaps)}")
+        if not is_object:
+            check_merged_register(reg, label, report, all_groups)
 
         m = LEAK_RE.search(reg.get("description", "") or "")
         if not m and is_object:
@@ -827,14 +858,16 @@ def mark_source_issues(report: Report, ref: dict) -> None:
 STRUCTURAL_CHECKS = {"reset", "coverage", "width", "values", "access"}
 
 
-def apply_known_issues(report: Report, data: dict, issues: list[dict], compared_pdf: bool) -> None:
+def apply_known_issues(report: Report, data: dict, issues: list[dict], compared_pdf: bool,
+                       compared_xml: str | None = None) -> None:
     """Downgrade findings explained by a recorded document issue, and flag
-    recorded issues that no longer reproduce."""
+    recorded issues that no longer reproduce. compared_xml is the id of the tool XML
+    source when it was compared (--xml); a tool-xml issue is expected to reproduce only then."""
     document = (data.get("document") or {}).get("id")
     used: set[str] = set()
     for f in report.findings:
         for issue in issues:
-            if matches(issue, f.check, f.where, document):
+            if matches(issue, f.check, f.where, f.document or document, f.kind):
                 used.add(issue["id"])
                 if f.severity == "error":
                     f.severity = "warning"
@@ -844,11 +877,410 @@ def apply_known_issues(report: Report, data: dict, issues: list[dict], compared_
     for issue in issues:
         if issue["id"] in used or issue.get("status") == "fixed" or issue.get("check") == "text":
             continue
+        if issue.get("check") == "tool-xml":
+            if compared_xml and issue.get("document") == compared_xml:
+                report.warn("known-issues", issue["id"],
+                            "recorded tool-XML issue did not reproduce; mark it fixed or correct its location")
+            continue
         if document and issue.get("document") != document:
             continue
         if issue.get("check") in STRUCTURAL_CHECKS or compared_pdf:
             report.warn("known-issues", issue["id"],
                         "recorded document issue did not reproduce; mark it fixed or correct its location")
+
+
+# ---- merged data (any registers JSON whose fields carry a key) ---------------------
+
+TOOL_XML_ID_DEFAULT = "TOOL_XML_0.8"
+PATH_TOKEN = re.compile(r"\[([A-Za-z][^\[\]]*:[^\[\]]*)\]")  # [Register:Group:Field]; [3:6] is a range
+CONTROL_TYPES_WITH_SCALE = {"NumericSpin", "Numeric"}
+
+
+def _walk(fields: list[dict]):
+    for f in fields:
+        yield f
+        yield from _walk(f.get("subfields") or [])
+
+
+def group_paths(registers: list[dict]) -> set[tuple[str, ...]]:
+    """Every group path of the fields (and prefixes of it), lower case: what `[Register:Group]` can name."""
+    out: set[tuple[str, ...]] = set()
+    for reg in registers:
+        for f in _walk(reg.get("fields", [])):
+            names = tuple(g.strip().casefold() for g in f.get("group") or [] if g.strip())
+            out.update(names[:n] for n in range(1, len(names) + 1))
+    return out
+
+
+def check_merged_register(reg: dict, label: str, report: Report, groups: set | None = None) -> None:
+    """Structural checks for a register whose fields carry a key (the merged file).
+
+    keys             unique within the register; field and control keys do not collide
+    coverage         sub-fields lie inside their parent
+    reset            tool_default fits the bit width
+    width            record_bytes is a positive integer no larger than width / 8
+    values           flags masks parse, fit the field, and are unique
+    control_type     scale only on NumericSpin/Numeric, flags only on RadioButton, and a field
+                     with scale, flags, or scale_units has a control_type
+    controls         control keys are unique; every field a control names exists; every
+                     `selects` target is a variant name of the register; a variant selector
+                     is a field or control key
+    tool-xml         (kind unresolved-path) a [Register:Group:Field] path the merge could not
+                     resolve, in shown_if, a tool check, or a control; one finding per register.
+                     A path that names a group (`[IO Config:GPIO 0]`) is a group reference, not
+                     a field path, and is not reported
+                     (kind flags) a flags mask that does not parse or fit the field, or two masks
+                     with one value; one finding per register
+    groups           every group path of the file (group_paths); default: the register's own
+    """
+    if groups is None:
+        groups = group_paths([reg])
+    fields = list(_walk(reg.get("fields", [])))
+    controls = reg.get("controls") or []
+    if not any("key" in f for f in fields) and not controls:
+        return
+    width = reg.get("width", 0)
+    keys: dict[str, str] = {}
+    for f in fields:
+        key = f.get("key")
+        if key is None:
+            continue
+        if key in keys:
+            report.error("keys", label, f"key {key} is used by {keys[key]} and {f.get('name')}")
+        keys[key] = f.get("name", "?")
+
+    record = reg.get("record_bytes")
+    if record is not None and (not isinstance(record, int) or isinstance(record, bool) or record < 1
+                               or record * 8 > width):
+        report.error("width", label, f"record_bytes {record} is not a positive integer within width/8 ({width // 8})")
+
+    flag_problems: list[str] = []
+
+    def visit(f: dict, parent: tuple[int, int] | None, where: str) -> None:
+        name = f"{where} [{f.get('bit_field')}] {f.get('name')}"
+        try:
+            hi, lo = bits(f["bit_field"])
+        except (KeyError, ValueError):
+            return  # reported by the coverage check
+        n = hi - lo + 1
+        if parent and not (parent[1] <= lo and hi <= parent[0]):
+            report.error("coverage", name, f"sub-field bits {hi}:{lo} lie outside the parent's bits {parent[0]}:{parent[1]}")
+        td = f.get("tool_default")
+        if td is not None:
+            v = hex_value(td)
+            if v is None or v >= 1 << n:
+                report.error("reset", name, f"tool_default {td} does not fit in {n} bit(s)")
+        flags = f.get("flags")
+        if flags:
+            seen: dict[int, str] = {}
+            for fk in flags:
+                v = hex_value(fk)
+                if v is None or v >= 1 << n:
+                    flag_problems.append(f"[{f.get('bit_field')}] {f.get('name')}: "
+                                         f"mask {fk} does not fit in {n} bit(s)")
+                elif v in seen:
+                    flag_problems.append(f"[{f.get('bit_field')}] {f.get('name')}: masks {seen[v]} and {fk} are the same value")
+                else:
+                    seen[v] = fk
+        ctype = f.get("control_type")
+        if "scale" in f and ctype not in CONTROL_TYPES_WITH_SCALE:
+            report.error("control_type", name, f"scale needs control_type NumericSpin or Numeric, not {ctype!r}")
+        if flags and ctype != "RadioButton":
+            report.error("control_type", name, f"flags need control_type RadioButton, not {ctype!r}")
+        if ctype == "RadioButton" and "scale" in f:
+            report.error("control_type", name, "a RadioButton has flags, not a scale")
+        if ctype is None and any(k in f for k in ("scale", "flags", "scale_units")):
+            report.error("control_type", name, "scale, flags, or scale_units without a control_type")
+        for sub in f.get("subfields") or []:
+            visit(sub, (hi, lo), name)
+
+    for f in reg.get("fields", []):
+        visit(f, None, label)
+    if flag_problems:
+        report.error("tool-xml", label, f"flags masks that do not fit their field ({len(flag_problems)}): "
+                     + "; ".join(flag_problems), kind="flags", document=TOOL_XML_ID_DEFAULT)
+
+    control_keys: dict[str, str] = {}
+    for c in controls:
+        ckey = c.get("key")
+        if ckey in control_keys:
+            report.error("controls", label, f"control key {ckey} is used twice")
+        control_keys[ckey] = c.get("name", "?")
+        if ckey in keys:
+            report.error("controls", label, f"control key {ckey} is also a field key ({keys[ckey]})")
+
+    variants = {f["variant"]["name"] for f in fields if isinstance(f.get("variant"), dict) and f["variant"].get("name")}
+    unresolved: list[str] = []
+
+    def field_ref(path: str, owner: str) -> None:
+        if path in keys:
+            return
+        if ":" in path:
+            unresolved.append(f"{owner}: [{path}]")
+        else:
+            report.error("controls", f"{label} control {owner}", f"names field {path}, which the register does not have")
+
+    for c in controls:
+        owner = c.get("key", "?")
+        for rule in c.get("derived_from") or []:
+            for cond in rule.get("when") or []:
+                field_ref(cond.get("field", ""), owner)
+        for value, sets in (c.get("sets") or {}).items():
+            for item in sets:
+                field_ref(item.get("field", ""), owner)
+        for value, target in (c.get("selects") or {}).items():
+            if target not in variants:
+                report.error("controls", f"{label} control {owner}",
+                             f"selects {target!r} for {value}, which is not a variant of the register")
+    for f in fields:
+        v = f.get("variant")
+        if isinstance(v, dict) and v.get("selector") and v["selector"] not in keys and v["selector"] not in control_keys:
+            report.error("controls", f"{label} [{f.get('bit_field')}] {f.get('name')}",
+                         f"variant selector {v['selector']} is neither a field nor a control of the register")
+        texts = []
+        shown = f.get("shown_if") or {}
+        if shown:
+            texts.append(("shown_if", shown.get("resolved", shown.get("text", ""))))
+        texts += [("tool check", c.get("if", "")) for c in f.get("tool_checks") or []]
+        for what, text in texts:
+            for m in PATH_TOKEN.finditer(text or ""):
+                parts = [p.strip().casefold() for p in m.group(1).split(":")]
+                entry = f"{f.get('key')} {what}: [{m.group(1)}]"
+                if tuple(parts[1:]) not in groups and entry not in unresolved:
+                    unresolved.append(entry)
+    if unresolved:
+        report.error("tool-xml", label,
+                     f"{len(unresolved)} path(s) the merge could not resolve to a field: " + "; ".join(unresolved),
+                     kind="unresolved-path", document=TOOL_XML_ID_DEFAULT)
+
+
+def check_merged_structure(data: dict, report: Report) -> None:
+    groups = group_paths(data.get("registers", []))
+    for reg in data.get("registers", []):
+        if "offset" in reg:
+            check_merged_register(reg, reg_label(reg), report, groups)
+
+
+CAUTIONS_FILE = "cautions.json"
+DICTIONARIES_FILE = "tool_xml_dictionaries.json"
+
+
+def check_sidecars(manifest: dict, manifest_path: Path, merged: dict, report: Report) -> None:
+    """cautions.json and tool_xml_dictionaries.json, when the folder has them.
+
+    cautions       validates against cautions.schema.json; every entry names a register
+                   and a field key of the merged data, and that field is exposure tool or
+                   tool_hidden (a note never lands on a missing or TRM field)
+    dictionaries   validates against tool_xml_dictionaries.schema.json; source_sha256
+                   equals the manifest's pinned tool-XML sha256; every item_to_map
+                   ("Dictionaries:<name>") in the merged data names a dictionary of the file
+    """
+    base = manifest_path.resolve().parent
+    exposure: dict[tuple[int, str], str] = {}
+    item_maps: set[str] = set()
+    for reg in merged.get("registers", []):
+        off = hex_value(reg.get("offset", ""))
+        for f in _walk(reg.get("fields", [])):
+            if "key" in f:
+                exposure[(off, f["key"])] = f.get("exposure", "")
+            if f.get("item_to_map"):
+                item_maps.add(f["item_to_map"])
+
+    def load(name: str):
+        path = base / name
+        if not path.is_file():
+            return None, None
+        try:
+            return path, json.loads(path.read_text())
+        except json.JSONDecodeError as exc:
+            report.error("sidecar", name, f"does not parse: {exc}")
+            return None, None
+
+    def validate(data, name: str, schema_name: str) -> None:
+        schema_path = base / schema_name
+        if not schema_path.is_file():
+            report.warn("schema", name, f"{schema_name} not found; skipped")
+            return
+        validator = jsonschema.Draft202012Validator(json.loads(schema_path.read_text()))
+        for err in sorted(validator.iter_errors(data), key=lambda e: list(map(str, e.path))):
+            report.error("schema", f"{name}: " + ("/".join(str(p) for p in err.path) or "(root)"), err.message)
+
+    path, cautions = load(CAUTIONS_FILE)
+    if cautions is not None:
+        validate(cautions, CAUTIONS_FILE, "cautions.schema.json")
+        for n, entry in enumerate(cautions if isinstance(cautions, list) else []):
+            where = f"{CAUTIONS_FILE} #{n} {entry.get('register')} {entry.get('key')}"
+            off = hex_value(str(entry.get("register", "")))
+            found = exposure.get((off, entry.get("key")))
+            if found is None:
+                report.error("cautions", where, "the register or key does not exist in the registers JSON")
+            elif found not in ("tool", "tool_hidden"):
+                report.error("cautions", where, f"the field's exposure is {found!r}; a note belongs on a tool or tool_hidden field")
+
+    path, dictionaries = load(DICTIONARIES_FILE)
+    if dictionaries is not None:
+        validate(dictionaries, DICTIONARIES_FILE, "tool_xml_dictionaries.schema.json")
+        pinned = next((s.get("sha256") for s in manifest.get("sources") or [] if s.get("kind") == "tool_asset"), None)
+        if pinned and isinstance(dictionaries, dict) and dictionaries.get("source_sha256") != pinned:
+            report.error("dictionaries", DICTIONARIES_FILE,
+                         f"source_sha256 {dictionaries.get('source_sha256')} != the manifest's pinned {pinned}")
+        names = {d.get("name") for d in (dictionaries.get("dictionaries") or [])} if isinstance(dictionaries, dict) else set()
+        for ref in sorted(item_maps):
+            if ref.removeprefix("Dictionaries:") not in names:
+                report.error("dictionaries", ref, f"item_to_map names a dictionary that {DICTIONARIES_FILE} does not have")
+
+
+# ---- tool XML compared with the TRM data ---------------------------------------------
+
+XML_CONSTANTS = {"virtual": ("Virtual", "True"), "global_reg": ("Global_Reg", "False"),
+                 "manual_edit": ("Manual_Edit", "FALSE")}
+KIND_TITLES = {
+    "offset": "register of the TRM is not in the XML",
+    "name": "register name differs",
+    "field-name": "field name differs from the XML field of the same bits",
+    "width": "width differs",
+    "extent": "XML fields reach past the register's Byte_Length",
+    "bits": "TRM field has no XML field of the same bits or inside them",
+    "access": "access disagrees with the XML register Permission",
+    "reset": "TRM field reset differs from the XML default (GUI_Default, Port1)",
+    "values": "value table differs",
+    "straddle": "XML field crosses a TRM field boundary",
+    "constants": "register tags differ from the constants of v0.8",
+    "merge": "the merged file differs from merge(base, XML)",
+}
+
+
+def _alnum(text: str) -> str:
+    return re.sub(r"[^0-9a-z]+", " ", (text or "").casefold()).strip()
+
+
+def _xml_range(f: dict) -> tuple[int, int]:
+    return f["offset"] + f["bit_length"] - 1, f["offset"]
+
+
+def compare_xml(base: dict, model: dict, merge_result, merged: dict, committed: dict | None, source_id: str,
+                report: Report) -> None:
+    """Compare the tool XML with the base TRM data, one finding per register and kind.
+
+    offset       a TRM register the XML lacks
+    name         register names differ after normalization (case, punctuation, spacing)
+    field-name   a TRM field and the XML field of the same bits have different names
+    width        TRM width vs Byte_Length x 8
+    extent       an XML field reaches past Byte_Length x 8 (35h)
+    bits         a TRM non-RESERVED field with no XML field of equal bits or inside its bits
+    access       XML Permission RO against a TRM field that is writable, or RW against a
+                 register whose TRM fields are all read-only
+    reset        TRM field reset vs XML GUI_Default (the merge's confirmed-defaults comparison)
+    values       a TRM field and the same-bits XML field have different value keys or text
+    straddle     an XML field crosses a TRM field boundary (from the merge)
+    constants    Virtual, Global_Reg, Manual_Edit differ from True, False, FALSE, or
+                 Manual_Edit_Comments is not empty (all XML registers)
+    merge        the committed registers_file is not merge(base, XML)
+    Each finding is an error until a known_document_issues.json entry with document
+    TOOL_XML_0.8, check tool-xml, the register, and the kind explains it.
+    """
+    groups: dict[tuple[str, str], list[str]] = {}
+    labels: dict[str, str] = {}
+
+    def add(offset: str, kind: str, text: str) -> None:
+        groups.setdefault((offset, kind), []).append(text)
+
+    xml = {r["address"]: r for r in model["registers"]}
+    for trm in base["registers"]:
+        address = hex_value(trm["offset"])
+        offset = trm["offset"]
+        labels[offset] = reg_label(trm)
+        x = xml.get(address)
+        if x is None:
+            add(offset, "offset", f"no XML register at address {offset}")
+            continue
+        if _alnum(trm["name"]) != _alnum(x["display_name"]):
+            add(offset, "name", f"TRM {trm['name']!r}, XML {x['display_name']!r}")
+        xml_width = 8 * x["byte_length"]
+        if trm["width"] != xml_width:
+            add(offset, "width", f"TRM width {trm['width']} bits, XML Byte_Length {x['byte_length']} ({xml_width} bits)")
+        wire = [f for f in x["fields"] if not f["virtual_control"]]
+        reach = max((_xml_range(f)[0] + 1 for f in wire), default=0)
+        if reach > xml_width:
+            add(offset, "extent", f"XML fields reach bit {reach - 1}, Byte_Length {x['byte_length']} gives {xml_width} bits")
+        spans = [(_xml_range(f), f) for f in wire]
+        for t in trm["fields"]:
+            if t["name"].strip().upper() == "RESERVED":
+                continue
+            thi, tlo = bits(t["bit_field"])
+            equal = [f for (hi, lo), f in spans if (hi, lo) == (thi, tlo)]
+            inside = [f for (hi, lo), f in spans if tlo <= lo and hi <= thi]
+            if not inside:
+                add(offset, "bits", f"[{t['bit_field']}] {t['name']}")
+                continue
+            if equal:
+                f = equal[0]
+                if _alnum(f["display_name"]) != _alnum(t["name"]):
+                    add(offset, "field-name", f"[{t['bit_field']}] TRM {t['name']!r}, XML {f['display_name']!r}")
+                xv = f["values"]
+                if xv and t.get("values"):
+                    tv = {hex_value(k): v for k, v in t["values"].items()}
+                    xm = {hex_value(k): v for k, v in xv}
+                    only_trm = sorted(set(tv) - set(xm))
+                    only_xml = sorted(set(xm) - set(tv))
+                    text = [f"{k:X}h: TRM {tv[k]!r}, XML {xm[k]!r}"
+                            for k in sorted(set(tv) & set(xm)) if _alnum(tv[k]) != _alnum(xm[k])]
+                    if only_trm:
+                        text.append("only in the TRM: " + ", ".join(f"{k:X}h" for k in only_trm))
+                    if only_xml:
+                        text.append("only in the XML: " + ", ".join(f"{k:X}h" for k in only_xml))
+                    if text:
+                        add(offset, "values", f"[{t['bit_field']}] {t['name']}: " + "; ".join(text))
+        accesses = {norm_access(t.get("access_type", "")) for t in trm["fields"] if t["name"].strip().upper() != "RESERVED"}
+        writable = {a for a in accesses if "W" in a}
+        if x["permission"] == "RO" and writable:
+            add(offset, "access", f"XML Permission RO, TRM has writable access: {', '.join(sorted(writable))}")
+        if x["permission"] == "RW" and accesses and not writable:
+            add(offset, "access", f"XML Permission RW, every TRM field is {', '.join(sorted(accesses))}")
+
+    for d in merge_result.defaults:
+        if not d["agree"]:
+            offset = d["register"]
+            labels.setdefault(offset, offset)
+            add(offset, "reset", f"[{d['bits']}] {d['name']} ({d['key']}): TRM reset {d['reset']}, "
+                                 f"tool default {d['tool_default']}")
+    for line in merge_result.straddles:
+        offset = line.split()[0]
+        add(offset, "straddle", line)
+
+    for x in model["registers"]:
+        got = {k: x[k] for k in XML_CONSTANTS}
+        bad = [f"{XML_CONSTANTS[k][0]} is {v!r}, not {XML_CONSTANTS[k][1]!r}" for k, v in got.items()
+               if v != XML_CONSTANTS[k][1]]
+        if x["manual_edit_comments"].strip():
+            bad.append(f"Manual_Edit_Comments is not empty: {x['manual_edit_comments']!r}")
+        if bad:
+            offset = f"{x['address']:X}h"
+            labels.setdefault(offset, f"{offset} {x['display_name']}")
+            add(offset, "constants", "; ".join(bad))
+
+    if committed is not None:
+        committed_by = {r["offset"]: r for r in committed["registers"]}
+        merged_by = {r["offset"]: r for r in merged["registers"]}
+        for offset in sorted(set(committed_by) | set(merged_by)):
+            if committed_by.get(offset) != merged_by.get(offset):
+                labels.setdefault(offset, offset)
+                add(offset, "merge", "the committed registers_file differs from merge(base, XML) for this register"
+                    if offset in committed_by and offset in merged_by else
+                    "register is " + ("missing from the committed registers_file" if offset not in committed_by
+                                      else "not produced by the merge"))
+        if committed.get("sources") != merged.get("sources"):
+            add("file", "merge", "the sources block differs from merge(base, XML)")
+            labels["file"] = "registers_file"
+
+    def order(item):
+        offset, kind = item[0]
+        return (hex_value(offset) if hex_value(offset) is not None else 1 << 30, list(KIND_TITLES).index(kind))
+
+    for (offset, kind), items in sorted(groups.items(), key=order):
+        label = labels.get(offset, offset)
+        report.error("tool-xml", label, f"{KIND_TITLES[kind]} ({len(items)}): " + "; ".join(items),
+                     kind=kind, document=source_id)
 
 
 # ---- driver -----------------------------------------------------------------
@@ -878,6 +1310,41 @@ def registers_path(manifest: dict, base: Path, registers: Path | None, compares_
     return base / manifest["registers_file"]
 
 
+def run_xml_comparison(args, manifest: dict, base: Path, report: Report) -> str:
+    """--xml / --fetch-xml: verify the XML against the pinned SHA-256, compare it with the
+    base TRM data, check the merged file and its sidecar files, and check that the
+    committed registers_file is merge(base, XML). Sets args.xml. Returns the tool-XML source id."""
+    from fetch_tool_xml import docs_dir, download, sha256_of, tool_xml_source
+    from merge_tool_xml import Merge, MergeError
+    from tool_xml import ToolXmlError, parse_tool_xml
+
+    pin = tool_xml_source(args.manifest)
+    source = next(s for s in manifest["sources"] if s.get("kind") == "tool_asset")
+    if not args.xml:
+        args.xml = docs_dir(args.manifest) / pin["file"]
+        if not args.xml.is_file():
+            download(pin["url"], args.xml)
+    actual = sha256_of(args.xml)
+    if actual != pin["sha256"]:
+        report.error("manifest", str(args.xml), f"SHA-256 {actual} != the pinned {pin['sha256']}")
+    try:
+        model = parse_tool_xml(args.xml)
+        base_data = json.loads((base / manifest["base_registers_file"]).read_text())
+        merge = Merge(base_data, model, manifest)
+        merged = merge.run()
+    except (ToolXmlError, MergeError, KeyError) as exc:
+        report.error("tool-xml", str(args.xml), f"cannot compare: {exc}", document=source["id"])
+        return source["id"]
+    committed_path = base / manifest["registers_file"]
+    committed = json.loads(committed_path.read_text()) if committed_path.is_file() else None
+    compare_xml(base_data, model, merge, merged, committed, source["id"], report)
+    if committed is not None:
+        check_schema(committed, base / manifest.get("schema_file", ""), report)
+        check_merged_structure(committed, report)
+        check_sidecars(manifest, args.manifest, committed, report)
+    return source["id"]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("manifest", type=Path, help="the device's device.json")
@@ -885,6 +1352,10 @@ def main() -> int:
     ap.add_argument("--fetch", action="store_true",
                     help="compare against the latest revision from the manifest's document_url, "
                          "downloading it to docs/ if it is not cached")
+    ap.add_argument("--xml", type=Path, help="TI tool register XML to compare with the base TRM data "
+                                             "(a manifest with a tool_asset source)")
+    ap.add_argument("--fetch-xml", action="store_true",
+                    help="compare against the tool XML in docs/, downloading the pinned file first if it is missing")
     ap.add_argument("--registers", type=Path, help="registers JSON to check (default: the manifest's registers_file)")
     ap.add_argument("--pages", help="1-based page range to extract, e.g. 12-61 (default: all)")
     ap.add_argument("--report", type=Path, help="also write findings as JSON here")
@@ -904,6 +1375,8 @@ def main() -> int:
     for problem in bad_block:
         report.error("manifest", str(args.manifest), problem)
     check_manifest(manifest, args.manifest, report)
+    if (args.xml or args.fetch_xml) and not any(s.get("kind") == "tool_asset" for s in manifest.get("sources") or []):
+        ap.error("--xml and --fetch-xml need a manifest with a tool_asset source")
     rules = None if bad_block else feedback_rules(manifest)
     for problem in problems(issues, rules):
         report.error("known-issues", "known_document_issues.json", problem)
@@ -925,7 +1398,13 @@ def main() -> int:
         else:
             compare(data, ref, report)
         title += f"\n  vs {ref['document'].get('id', '?')} ({ref['document'].get('date', '?')}): {args.pdf}"
-    apply_known_issues(report, data, issues, compared_pdf=bool(args.pdf))
+    compared_xml = None
+    if args.xml or args.fetch_xml:
+        compared_xml = run_xml_comparison(args, manifest, base, report)
+        title += f"\n  vs {compared_xml}: {args.xml}"
+    elif any("key" in f for r in data.get("registers", []) for f in r.get("fields", [])):
+        check_sidecars(manifest, args.manifest, data, report)
+    apply_known_issues(report, data, issues, compared_pdf=bool(args.pdf), compared_xml=compared_xml)
     unrecorded = sum("same in source document" in f.message for f in report.findings)
     if unrecorded:
         title += (f"\n  {unrecorded} source-document issue(s) are not in known_document_issues.json; "

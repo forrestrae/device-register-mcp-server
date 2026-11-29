@@ -543,3 +543,78 @@ def test_dictionaries_file():
     used = {f["item_to_map"] for r in MERGED["registers"] for f in walk(r["fields"]) if "item_to_map" in f}
     assert used <= {f"Dictionaries:{n}" for n in names}
     assert "TPS65994AC EVM" in data["json_block"]["text"]
+
+
+# ---- the XML compared with the base TRM data (validate_registers.py --xml) ----------
+
+from validate_registers import Report, compare_xml, check_merged_structure  # noqa: E402
+
+# One finding per register and kind that v0.8 and SLVUCR8B produce in the comparison itself.
+# The merge-level kinds (flags, unresolved-path) come from the merged file below. A change
+# here is a change in the data, or in a source document, and needs a recorded issue.
+COMPARISON_FINDINGS = [
+    ("16h", "reset"), ("1Ah", "values"), ("26h", "values"), ("27h", "width"), ("27h", "values"),
+    ("28h", "values"), ("29h", "values"), ("2Dh", "values"), ("32h", "reset"), ("32h", "values"),
+    ("33h", "reset"), ("35h", "width"), ("35h", "extent"), ("37h", "values"), ("3Fh", "values"),
+    ("40h", "values"), ("48h", "values"), ("5Ch", "field-name"), ("5Ch", "reset"), ("70h", "name"),
+    ("70h", "values"), ("77h", "reset"), ("7Bh", "name"), ("98h", "width"),
+]
+
+
+def _comparison(committed=True):
+    from merge_tool_xml import Merge
+    from tool_xml import parse_tool_xml
+    manifest = json.loads(MANIFEST.read_text())
+    base = json.loads((DEVICE / manifest["base_registers_file"]).read_text())
+    model = parse_tool_xml(XML)
+    merge = Merge(base, model, manifest)
+    merged = merge.run()
+    report = Report()
+    compare_xml(base, model, merge, merged, MERGED if committed else None, "TOOL_XML_0.8", report)
+    return report.findings
+
+
+@needs_xml
+def test_xml_comparison_findings_are_pinned():
+    findings = _comparison()
+    assert [(f.where.split()[0], f.kind) for f in findings] == COMPARISON_FINDINGS
+    assert all(f.check == "tool-xml" and f.document == "TOOL_XML_0.8" for f in findings)
+
+
+@needs_xml
+def test_xml_comparison_has_no_offset_bits_access_or_constants_finding():
+    kinds = {f.kind for f in _comparison()}
+    # "merge" absent: the committed merged file is merge(base, XML)
+    assert not kinds & {"offset", "bits", "access", "constants", "merge", "straddle"}
+
+
+@needs_xml
+def test_xml_comparison_reports_the_35h_and_98h_conflicts():
+    messages = {(f.where.split()[0], f.kind): f.message for f in _comparison()}
+    assert "TRM width 128 bits, XML Byte_Length 15 (120 bits)" in messages[("35h", "width")]
+    assert "XML fields reach bit 127" in messages[("35h", "extent")]
+    assert "TRM width 83 bits, XML Byte_Length 11 (88 bits)" in messages[("98h", "width")]
+
+
+@needs_xml
+def test_xml_comparison_catches_a_changed_committed_file():
+    changed = json.loads(json.dumps(MERGED))
+    changed["registers"][0]["name"] = "Changed"
+    from merge_tool_xml import Merge
+    from tool_xml import parse_tool_xml
+    manifest = json.loads(MANIFEST.read_text())
+    base = json.loads((DEVICE / manifest["base_registers_file"]).read_text())
+    model = parse_tool_xml(XML)
+    merge = Merge(base, model, manifest)
+    report = Report()
+    compare_xml(base, model, merge, merge.run(), changed, "TOOL_XML_0.8", report)
+    assert [f.kind for f in report.findings if f.kind == "merge"] == ["merge"]
+
+
+def test_merged_file_structure_findings_are_pinned():
+    """Offline: the merged file's structural findings, the XML facts that need an issue."""
+    report = Report()
+    check_merged_structure(MERGED, report)
+    assert [(f.where.split()[0], f.check, f.kind) for f in report.findings] == [
+        ("47h", "tool-xml", "flags"), ("5Ch", "tool-xml", "unresolved-path")]
+    assert all(f.severity == "error" for f in report.findings)

@@ -20,8 +20,14 @@ Issue fields:
                table number, e.g. "6.34" (omit for issues outside either)
   bits         field bit range, e.g. "3-3" (optional)
   check        the validator check it explains: "reset", "coverage", "width",
-               "values", "access", "description", or "text" for issues the
-               validator does not detect (misspellings)
+               "values", "access", "description", "tool-xml" (see kind), or "text"
+               for issues the validator does not detect (misspellings)
+  kind         only with check "tool-xml": which comparison of the tool XML with the
+               TRM data the issue explains (TOOL_XML_KINDS). The finding is grouped
+               one per register and kind, so register and kind identify it; "bits"
+               narrows it to one field. The issue's document is the tool-XML source
+               id (TOOL_XML_0.8), which has no feedback channel: `feedback` and
+               `review` skip such issues and say so.
   severity     the form's severity: "S1-Critical", "S2-Major", or "S3-Minor"
   summary      one line for the form's Summary field
   description  the form's Detailed description: what the page says, and why it
@@ -79,7 +85,12 @@ TI_FORM = {"channel": "form", "name": "TI Technical Documents: Documentation Fee
            "rules": {"ascii_only": True, "reject_markup": True, "page_max": 50}}
 SEVERITIES = ("S1-Critical", "S2-Major", "S3-Minor")
 STATUSES = ("open", "reported", "fixed")
-CHECKS = ("reset", "coverage", "width", "values", "access", "description", "text")
+CHECKS = ("reset", "coverage", "width", "values", "access", "description", "text", "tool-xml")
+# The kinds of a "tool-xml" finding: validate_registers.py groups its comparison of
+# TI's tool XML with the TRM data one finding per register and kind, and an issue
+# names the kind it explains in "kind".
+TOOL_XML_KINDS = ("offset", "name", "field-name", "width", "extent", "bits", "access", "reset", "values",
+                  "straddle", "constants", "merge", "unresolved-path", "flags")
 REQUIRED = ("id", "document", "page", "check", "severity", "summary", "description", "status")
 # An issue's "register" names a device register by hex offset ('48h') or a
 # specification data object by table number ('6.34').
@@ -183,6 +194,10 @@ def problems(issues: list[dict[str, Any]], rules: dict[str, Any] | None = TI_FOR
         if issue.get("register") and not (OFFSET_RE.fullmatch(issue["register"])
                                           or TABLE_RE.fullmatch(issue["register"])):
             out.append(f"{label}: register must be a hex offset like '48h' or a table number like '6.34'")
+        if "kind" in issue and (issue.get("check") != "tool-xml" or issue["kind"] not in TOOL_XML_KINDS):
+            out.append(f"{label}: kind is only for check 'tool-xml' and must be one of {', '.join(TOOL_XML_KINDS)}")
+        if issue.get("check") == "tool-xml" and not issue.get("kind"):
+            out.append(f"{label}: a tool-xml issue needs a kind")
         if issue.get("bits") and not re.fullmatch(r"\d+-\d+", issue["bits"]):
             out.append(f"{label}: bits must be 'high-low'")
         out += [f"{label}: {p}" for p in evidence_problems(issue)]
@@ -294,9 +309,35 @@ def select(issues: list[dict[str, Any]], ids: list[str]) -> list[dict[str, Any]]
     return [i for i in issues if (i["id"] in ids if ids else i["status"] == "open")]
 
 
-def matches(issue: dict[str, Any], check: str, where: str, document: str | None) -> bool:
-    """Whether a validator finding (check, where) is explained by this issue."""
+def has_channel(manifest: dict[str, Any], issue: dict[str, Any]) -> bool:
+    """Whether an issue's document has somewhere to be filed: a manifest source of kind
+    tool_asset (TI's tool XML) is a file the tool ships, not a document with a channel."""
+    for source in manifest.get("sources") or []:
+        if isinstance(source, dict) and source.get("id") == issue.get("document"):
+            return source.get("kind") != "tool_asset"
+    return True
+
+
+def split_by_channel(manifest: dict[str, Any], issues: list[dict[str, Any]]) -> tuple[list, list]:
+    """(issues with a feedback channel, issues without one)."""
+    kept = [i for i in issues if has_channel(manifest, i)]
+    return kept, [i for i in issues if i not in kept]
+
+
+def skip_message(skipped: list[dict[str, Any]]) -> str:
+    docs = ", ".join(sorted({i["document"] for i in skipped}))
+    return (f"Skipped {len(skipped)} issue(s) in {docs}: that source is a tool asset with no feedback "
+            "channel. Use `list` to see them: " + ", ".join(i["id"] for i in skipped))
+
+
+def matches(issue: dict[str, Any], check: str, where: str, document: str | None,
+            kind: str | None = None) -> bool:
+    """Whether a validator finding (check, where, kind) is explained by this issue.
+
+    kind is set on tool-xml findings; an issue that names a kind matches only that kind."""
     if issue.get("status") == "fixed" or issue.get("check") != check:
+        return False
+    if issue.get("kind") and issue["kind"] != kind:
         return False
     if document and issue.get("document") != document:
         return False
@@ -723,8 +764,11 @@ def main() -> int:
                   f"{i['severity']:11} {where:10} {i['summary']}")
         return 0
 
+    if args.cmd in ("review", "feedback"):
+        chosen, skipped = split_by_channel(manifest, select(issues, args.ids))
+        if skipped:
+            print(skip_message(skipped))
     if args.cmd == "review":
-        chosen = select(issues, args.ids)
         if not chosen:
             print("No open issues.")
             return 0
@@ -747,7 +791,6 @@ def main() -> int:
                   'add a "feedback" block to the manifest. Use list or review to see the issues.',
                   file=sys.stderr)
             return 1
-        chosen = select(issues, args.ids)
         if not chosen:
             print("No open issues.")
         elif config["channel"] == "email":
