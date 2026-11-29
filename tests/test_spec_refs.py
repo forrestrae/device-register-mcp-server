@@ -33,7 +33,7 @@ MAPPED_REGISTERS = {"tps25751": {"30h", "31h", "32h", "33h", "34h", "35h",
 UNMAPPED_BITS = {"tps25751": {
     "30h": set(range(0, 8)) | set(range(232, 424)),   # Number Valid PDOs; RESERVED after PDO 7
     "31h": set(range(0, 8)) | set(range(232, 424)),
-    "32h": set(range(0, 24)) | set(range(248, 504)),  # Number Valid PDOs, Power Path for PDO 1
+    "32h": set(range(0, 24)) | set(range(248, 504)),  # Number Valid PDOs, Power Path for PDO 1 (bits 0-23); TI's Virtual Switch Enable and other tool fields after PDO 7 (the merge split the TRM RESERVED 503-248 into them)
     "33h": set(range(0, 8)) | set(range(232, 424)),
     "34h": set(range(42, 48)),                        # RESERVED
     "35h": set(range(32, 96)),                        # RESERVED between the two RDOs
