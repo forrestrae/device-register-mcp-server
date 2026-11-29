@@ -195,3 +195,53 @@ def test_manifest_change_asks_for_a_restart(tmp_path):
     assert "changed device_name; restart the server to apply it" in run.stderr
     assert "tables" not in run.stderr.split("changed", 1)[1].split(";", 1)[0]
     assert found["after"] == found["before"]
+
+
+def test_device_watches_cautions_and_dictionaries(tmp_path):
+    manifest = _copy(TPS25751, tmp_path / "tps")
+    run = _run(manifest, """
+        print(json.dumps([str(p) for p in server.watched_paths()]))
+    """)
+    watched = _results(run)
+    assert str(manifest.parent / "cautions.json") in watched
+    assert str(manifest.parent / "tool_xml_dictionaries.json") in watched
+
+
+def test_cautions_are_reloaded_when_the_file_changes(tmp_path):
+    manifest = _copy(TPS25751, tmp_path / "tps")
+    run = _run(manifest, """
+        path = server._MANIFEST_DIR / "cautions.json"
+        good = path.read_text()
+        out = {"before": server.get_register("Global System Configuration")}
+        def reword(notes):
+            for n in notes:
+                if n["name"] == "I2C Timeout":
+                    n["risk"] = "Reloaded caution text."
+        edit(path, reword)
+        out["after"] = server.get_register("Global System Configuration")
+        write(path, "[")  # unreadable: the earlier notes stay
+        out["broken"] = server.get_register("Global System Configuration")
+        path.unlink()      # no file: served without notes
+        out["removed"] = server.get_register("Global System Configuration")
+        print(json.dumps(out))
+    """)
+    found = _results(run)
+    assert "Reloaded caution text." not in found["before"]
+    assert "Reloaded caution text." in found["after"]
+    assert found["broken"] == found["after"]
+    assert "still serving the cautions loaded earlier" in run.stderr
+    assert "Caution note" not in found["removed"]
+    assert "7 fields hidden by TI's tool" in found["removed"]
+
+
+def test_dictionaries_change_triggers_a_reload(tmp_path):
+    manifest = _copy(TPS25751, tmp_path / "tps")
+    run = _run(manifest, """
+        path = server._MANIFEST_DIR / "tool_xml_dictionaries.json"
+        server.get_register("MODE")
+        write(path, path.read_text())  # same text, newer modification time
+        server.get_register("MODE")
+        print(json.dumps({}))
+    """)
+    _results(run)
+    assert "Reloaded 45 registers" in run.stderr

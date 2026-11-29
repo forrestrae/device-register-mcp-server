@@ -284,17 +284,107 @@ def field_low_bit(span: str) -> int:
         return 0
 
 
-def format_subfield(subfield: Dict[str, Any]) -> str:
+def format_number(value: Any) -> str:
+    """5.0 -> '5', 0.01 -> '0.01', 3276.75 -> '3276.75'."""
+    return f"{value:g}" if isinstance(value, float) else str(value)
+
+
+def range_line(scale: Dict[str, Any]) -> str:
+    """'Range: 0 to 5 A in 0.01 A steps (TI tool)' from a field's scale."""
+    unit = f" {scale['unit']}" if scale.get("unit") else ""
+    steps = f" in {format_number(scale['step'])}{unit} steps" if scale.get("step") is not None else ""
+    return f"Range: {format_number(scale['min'])} to {format_number(scale['max'])}{unit}{steps} (TI tool)"
+
+
+def variant_text(variant: Dict[str, Any]) -> str:
+    """'Layout variant UFP1 VDO, used when <selector> is 0h' for a sub-field's variant."""
+    text = f"Layout variant '{variant.get('name', '')}'"
+    if variant.get("selector"):
+        text += f", used when {variant['selector']} is {', '.join(variant.get('when') or [])}"
+    elif variant.get("condition"):
+        text += f", used when {variant['condition']}"
+    return text
+
+
+def tool_fact_lines(item: Dict[str, Any], sources: Dict[str, Any] | None, indent: str,
+                    full: bool) -> List[str]:
+    """The facts TI's tool XML adds to a field or sub-field, one string per line, or [].
+
+    A sub-field (full=False) gets its key, tool default text, variant, range, flags,
+    and the tool control; a field also gets where it is shown, the tool's variables,
+    checks, dependent registers, override and lock marks, and derivation.
+    """
+    lines: List[str] = []
+    parts = []
+    if item.get("key"):
+        parts.append(f"key: {item['key']}")
+    if full and sources and item.get("sources"):
+        kinds = {"document": "TRM", "tool_asset": "XML"}
+        parts.append("from: " + "+".join(kinds.get((sources.get(i) or {}).get("kind"), i)
+                                         for i in item["sources"]))
+    if full and item.get("exposure"):
+        parts.append(f"exposure: {item['exposure']}")
+    if item.get("visible") is False:
+        parts.append("TI tool shows it: no")
+    if parts:
+        lines.append("; ".join(parts))
+    if item.get("variant"):
+        lines.append(variant_text(item["variant"]))
+    control = item.get("control_type")
+    if control:
+        lines.append(f"TI tool control: {control}"
+                     + (f" {item['scale_units']}" if item.get("scale_units") else "")
+                     + (f"; values from TI tool dictionary {item['item_to_map']}" if item.get("item_to_map") else ""))
+    if item.get("default_text") and any(c in item["default_text"] for c in "[]="):
+        lines.append(f"TI tool default text: {item['default_text']}")
+    if item.get("scale"):
+        lines.append(range_line(item["scale"]))
+    if item.get("flags"):
+        lines.append("TI tool flags (mask: meaning):")
+        lines += [f"  {mask}: {label}" for mask, label in item["flags"].items()]
+    if full:
+        if item.get("group"):
+            lines.append("TI tool group: " + " > ".join(item["group"]))
+        if item.get("shown_if"):
+            cond = item["shown_if"]
+            lines.append("Shown in TI tool only when: " + (cond.get("resolved") or cond.get("text", ""))
+                         + (f" (verbatim: {cond['text']})" if cond.get("resolved") and cond.get("text") else ""))
+        if item.get("tool_vars"):
+            lines.append("TI tool variables: " + "; ".join(item["tool_vars"]))
+        for check in item.get("tool_checks") or []:
+            message = "(TI left this message blank)" if check.get("placeholder") else check.get("message", "")
+            lines.append(f"TI tool check: if {check.get('if', '')}: {message}"
+                         + (f" Corrective action: {check['corrective_action']}" if check.get("corrective_action") else ""))
+        dependent = item.get("tool_dependent_registers")
+        if dependent:
+            lines.append("TI tool lists dependent registers " + ", ".join(dependent.get("offsets") or [])
+                         + f" (verbatim: {dependent.get('text', '')}); its meaning is not documented, so no effect is stated")
+        if item.get("tool_override"):
+            lines.append(f"TI tool override mark: {item['tool_override']} (meaning not documented)")
+        if item.get("tool_locked"):
+            lines.append("TI's tool does not let the user edit this field")
+        if item.get("tool_derivation"):
+            lines.append("TI tool derivation (verbatim):")
+            lines += [f"  {k}: {v if isinstance(v, str) else json.dumps(v)}"
+                      for k, v in item["tool_derivation"].items()]
+    return [indent + line for line in lines]
+
+
+def format_subfield(subfield: Dict[str, Any], sources: Dict[str, Any] | None = None) -> str:
     """One sub-field line under its field, e.g. '    Bits 2:1 PTF: <desc>', then its values."""
     line = "\n    " + format_span(subfield.get("bit_field", "")).capitalize()
     if subfield.get("name"):
         line += f" {subfield['name']}"
+    if subfield.get("tool_default"):
+        line += f" [tool default {subfield['tool_default']}]"
     if subfield.get("description"):
         line += f": {subfield['description']}"
+    for fact in tool_fact_lines(subfield, sources, "      ", full=False):
+        line += "\n" + fact
     return line + format_values(subfield.get("values"), "Values", "      ")
 
 
-def format_bit_field_description(field: Dict[str, Any]) -> str:
+def format_bit_field_description(field: Dict[str, Any], sources: Dict[str, Any] | None = None) -> str:
     """Format a field definition into a human-readable string.
 
     A register field carries an access type and a reset. A specification field
@@ -320,6 +410,7 @@ def format_bit_field_description(field: Dict[str, Any]) -> str:
     result = f"{name} ({bit_desc})"
     tags = [t for t in (access_type,
                         f"reset {reset}" if reset else "",
+                        f"tool default {field['tool_default']}" if field.get("tool_default") else "",
                         f"static: {'yes' if static else 'no'}" if isinstance(static, bool) else "")
             if t]
     if tags:
@@ -329,6 +420,8 @@ def format_bit_field_description(field: Dict[str, Any]) -> str:
         result += f" (page {field['source_page']})"
     if description:
         result += f": {description}"
+    for fact in tool_fact_lines(field, sources, "    ", full=True):
+        result += "\n" + fact
     result += format_values(field.get("values"), "Values", "    ")
     for context, values in (field.get("values_by_context") or {}).items():
         result += format_values(values, f"Values ({context})", "    ")
@@ -340,7 +433,7 @@ def format_bit_field_description(field: Dict[str, Any]) -> str:
         result += (f"\n    Bit numbers inside the sub-field text count from this field's "
                    f"own bit 0 (field bit 0 = object bit {low}).")
     for subfield in subfields:
-        result += format_subfield(subfield)
+        result += format_subfield(subfield, sources)
 
     return result
 
@@ -353,6 +446,7 @@ def convert_registers_to_legacy_format(register_data: Dict[str, Any]) -> Dict[st
     lacks its kind's identity key is logged and not served.
     """
     legacy_registers = {}
+    sources_by_id = {src["id"]: src for src in register_data.get("sources") or [] if "id" in src}
     identity = "table" if IS_SPECIFICATION else "offset"
     for register in register_data.get("registers", []):
         if identity not in register:
@@ -363,7 +457,7 @@ def convert_registers_to_legacy_format(register_data: Dict[str, Any]) -> Dict[st
         is_object = IS_SPECIFICATION
         address = None if is_object else convert_hex_offset_to_address(register["offset"])
         raw_fields = register.get("fields", [])
-        fields = [format_bit_field_description(f) for f in raw_fields]
+        fields = [format_bit_field_description(f, sources_by_id) for f in raw_fields]
         legacy_registers[reg_name] = {
             "address": address,
             "description": register.get("description", ""),
@@ -384,7 +478,17 @@ def convert_registers_to_legacy_format(register_data: Dict[str, Any]) -> Dict[st
             "has_static": any("static" in f for f in raw_fields),
             "variable_from": next((int(f["byte_field"].split("-")[1]) for f in raw_fields
                                    if "bit_field" not in f and str(f.get("byte_field", "")).startswith("N-")), None),
-            "reset": register.get("reset") if is_object else register.get("reset", "0h"),
+            # A register the TRM does not have carries no reset (None: "not in the TRM").
+            "reset": (register.get("reset") if is_object or "sources" in register
+                      else register.get("reset", "0h")),
+            "raw_fields": raw_fields,
+            "controls": list(register.get("controls") or []),
+            "exposure": register.get("exposure"),
+            "visible": register.get("visible"),
+            "tool": register.get("tool"),
+            "record_bytes": register.get("record_bytes"),
+            "sources": [sources_by_id.get(i, {"id": i}) for i in register.get("sources") or []],
+            "has_tool_data": "sources" in register,
             "source_page": register.get("source_page"),
             "table": register.get("table"),
             "aliases": list(register.get("aliases", [])),
@@ -431,10 +535,236 @@ def format_source(document: Dict[str, Any] | None, page: int | None,
     return ", ".join(parts) or None
 
 
+def tool_source_text(reg_info: Dict[str, Any]) -> str | None:
+    """'TI USBCPD tool XML v0.8 (register misccontrol), not hardware-verified' for a register
+    that comes from the tool XML, or None."""
+    for src in reg_info.get("sources") or []:
+        if src.get("kind") == "tool_asset":
+            name = (reg_info.get("tool") or {}).get("name")
+            where = f" (register {name})" if name else ""
+            verified = "" if src.get("hardware_verified") else ", not hardware-verified"
+            return f"TI USBCPD tool XML v{src.get('version', '?')}{where}{verified}"
+    return None
+
+
+def has_trm_source(reg_info: Dict[str, Any]) -> bool:
+    """Whether the TRM describes the register (every register of a plain device does)."""
+    return (not reg_info.get("has_tool_data")
+            or any(src.get("kind") == "document" for src in reg_info["sources"]))
+
+
 def source_line(reg_info: Dict[str, Any]) -> str:
-    """'Source: <doc>, page N' plus a newline, or '' when nothing is recorded."""
-    source = format_source(DOCUMENT, reg_info.get("source_page"), reg_info.get("table"))
-    return f"Source: {source}\n" if source else ""
+    """'Source: <doc>, page N' plus a newline, or '' when nothing is recorded. A register
+    that also comes from TI's tool XML adds a line naming it; one that only does says so."""
+    out = ""
+    if has_trm_source(reg_info):
+        source = format_source(DOCUMENT, reg_info.get("source_page"), reg_info.get("table"))
+        out = f"Source: {source}\n" if source else ""
+    tool = tool_source_text(reg_info)
+    if tool:
+        out += (f"Also in: {tool}\n" if out
+                else f"Source: {tool}; the TRM does not describe this register\n")
+    return out
+
+
+def reset_text(reg_info: Dict[str, Any]) -> str:
+    return reg_info["reset"] if reg_info["reset"] is not None else "not in the TRM"
+
+
+def width_text(reg_info: Dict[str, Any]) -> str:
+    """'96 bits' for a register; with the tool's record length, '96 bits (12 bytes); app config record 11 bytes'."""
+    if reg_info.get("record_bytes"):
+        return f"{reg_info['width']} bits ({-(-reg_info['width'] // 8)} bytes); app config record {reg_info['record_bytes']} bytes"
+    return f"{reg_info['width']} bits"
+
+
+def description_text(reg_info: Dict[str, Any]) -> str:
+    if reg_info["description"] or not reg_info.get("has_tool_data"):
+        return reg_info["description"]
+    return "none (the TRM does not describe this register, and TI's tool XML gives no description)"
+
+
+def visibility_line(reg_info: Dict[str, Any]) -> str:
+    return "Visible in TI tool: no (hidden)\n" if reg_info.get("visible") is False else ""
+
+
+# ---------------------------------------------------------------------------
+# Hidden fields, caution notes, and tool controls (TPS25751 merged data)
+# ---------------------------------------------------------------------------
+
+HIDDEN_FOLD_HINT = "pass include_hidden=true"
+# Caution notes by (register address, field key), from the device's cautions.json.
+CAUTIONS: Dict[tuple, Dict[str, Any]] = {}
+
+
+def read_cautions(path: Path) -> Dict[tuple, Dict[str, Any]]:
+    """The caution notes in a cautions.json (a list of {register, key, risk, source}),
+    {} when the file does not exist. Raises when it cannot be read."""
+    if not path.exists():
+        return {}
+    notes = json.loads(path.read_text())
+    return {(int(n["register"].rstrip("h"), 16), n["key"]): n for n in notes}
+
+
+def load_cautions() -> Dict[tuple, Dict[str, Any]]:
+    if IS_SPECIFICATION:
+        return {}
+    try:
+        return read_cautions(_MANIFEST_DIR / CAUTIONS_FILE)
+    except Exception as exc:
+        logger.warning("Ignoring %s: %s", _MANIFEST_DIR / CAUTIONS_FILE, exc)
+        return {}
+
+
+def caution_for(reg_info: Dict[str, Any], index: int) -> Dict[str, Any] | None:
+    key = reg_info["raw_fields"][index].get("key")
+    if not key or not reg_info.get("offset"):
+        return None
+    return CAUTIONS.get((int(reg_info["offset"].rstrip("h"), 16), key))
+
+
+def is_hidden(field: Dict[str, Any]) -> bool:
+    return field.get("exposure") == "tool_hidden"
+
+
+def hidden_caution(reg_info: Dict[str, Any]) -> str:
+    version = next((s.get("version") for s in reg_info.get("sources") or []
+                    if s.get("kind") == "tool_asset"), None) or "?"
+    return (f"Hidden in TI tool XML v{version}, not in the TRM, not verified on hardware. "
+            "Keep the tool default or the value in a TI-built image unless TI confirms otherwise.")
+
+
+def bits_text(raw_fields: List[Dict[str, Any]], indexes: List[int]) -> str:
+    """'bits 111:24' spanning the given fields (descending bit order within the register)."""
+    high = raw_fields[indexes[0]]["bit_field"].split("-")[0]
+    low = raw_fields[indexes[-1]]["bit_field"].split("-")[-1]
+    return format_span(f"{high}-{low}")
+
+
+def render_fields(reg_info: Dict[str, Any], include_hidden: bool,
+                  indexes: List[int] | None = None, spec_lines: bool = False) -> str:
+    """The register's fields as '  • ...' entries (the given fields only, in order).
+
+    A run of tool_hidden fields prints as one folded line unless include_hidden; RESERVED
+    fields between or right after hidden fields belong to the run's bit span. Caution notes
+    print under their field, and under the folded line for the fields it hides.
+    """
+    raw = reg_info["raw_fields"]
+    if indexes is None:
+        indexes = list(range(len(raw)))
+    out: List[str] = []
+
+    def field_entry(i: int) -> str:
+        text = f"  • {reg_info['fields'][i]}"
+        if spec_lines:
+            text += field_spec_lines(reg_info, i)
+        note = caution_for(reg_info, i)
+        if note:
+            text += f"\n    Caution note: {note['risk']} ({note['source']})"
+        return text
+
+    def flush(run: List[int], span: List[int]) -> None:
+        if not run:
+            return
+        if include_hidden:
+            out.append(f"  Caution: {hidden_caution(reg_info)}")
+            out.extend(field_entry(i) for i in span)
+            return
+        count = len(run)
+        line = (f"  • {bits_text(raw, span)}: {count} field{'s' if count != 1 else ''} "
+                f"hidden by TI's tool ({HIDDEN_FOLD_HINT})")
+        for i in run:
+            note = caution_for(reg_info, i)
+            if note:
+                line += (f"\n    Caution note, {raw[i]['name']} ({format_span(raw[i]['bit_field'])}): "
+                         f"{note['risk']}")
+        out.append(line)
+
+    run: List[int] = []   # hidden fields of the current run
+    span: List[int] = []  # the run plus the RESERVED fields inside or right after it
+    for i in indexes:
+        field = raw[i]
+        if is_hidden(field):
+            run.append(i)
+            span.append(i)
+        elif run and field.get("name", "").upper() == "RESERVED":
+            span.append(i)
+        else:
+            flush(run, span)
+            run, span = [], []
+            out.append(field_entry(i))
+    flush(run, span)
+    return "\n".join(out)
+
+
+def scale_note(reg_info: Dict[str, Any], include_hidden: bool,
+               indexes: List[int] | None = None) -> str:
+    """One note per output that prints Range lines: the encoding is the tool's."""
+    raw = reg_info["raw_fields"]
+    if any(raw[i].get("scale") and (include_hidden or not is_hidden(raw[i]))
+           for i in (range(len(raw)) if indexes is None else indexes)):
+        return ("\n\nRange lines come from TI's tool XML (Scale_Units). The raw-to-physical "
+                "conversion is the tool's and is not asserted here.")
+    return ""
+
+
+def control_lines(control: Dict[str, Any]) -> str:
+    """One tool control, '  • name (key) [default ...]' and its derivation, sets, and selects."""
+    text = f"  • {control['name']} (key: {control['key']})"
+    if control.get("default"):
+        text += f" [tool default {control['default']}]"
+    if control.get("description"):
+        text += f": {control['description']}"
+    if control.get("control_type"):
+        text += f"\n    TI tool control: {control['control_type']}" + (
+            f" {control['scale_units']}" if control.get("scale_units") else "")
+    text += format_values(control.get("values"), "Values", "    ")
+    for rule in control.get("derived_from") or []:
+        when = "; ".join(f"{w['field']} in {', '.join(w['values'])}" for w in rule.get("when") or [])
+        text += f"\n    Reads as {rule['value']} when {when}"
+    if control.get("default_value"):
+        text += f"\n    Otherwise reads as {control['default_value']}"
+    for value, assignments in (control.get("sets") or {}).items():
+        text += f"\n    Setting it to {value} writes " + ", ".join(
+            f"{a['field']} = {a['value']}" for a in assignments)
+    for value, layout in (control.get("selects") or {}).items():
+        text += f"\n    Value {value} selects layout '{layout}'"
+    if control.get("visible") is False:
+        text += "\n    TI tool shows it: no"
+    verbatim = control.get("source_text") or {}
+    for key, value in verbatim.items():
+        text += f"\n    TI tool {key} (verbatim): " + (
+            value if isinstance(value, str) else json.dumps(value))
+    return text
+
+
+def render_controls(reg_info: Dict[str, Any], include_hidden: bool) -> str:
+    """The 'Tool controls' block of a register, '' when it has none; hidden controls fold."""
+    controls = reg_info.get("controls") or []
+    if not controls:
+        return ""
+    shown = [c for c in controls if include_hidden or c.get("exposure") != "tool_hidden"]
+    hidden = len(controls) - len(shown)
+    body = "\n".join(control_lines(c) for c in shown)
+    if hidden:
+        body += (("\n" if body else "")
+                 + f"  • {hidden} tool control{'s' if hidden != 1 else ''} hidden by TI's tool "
+                   f"({HIDDEN_FOLD_HINT})")
+    return ("\n\nTool controls (no bits of their own; TI's tool derives them from fields):\n" + body)
+
+
+def controls_touching(reg_info: Dict[str, Any], key: str) -> List[str]:
+    """Lines saying which tool controls read or set the field with this key."""
+    lines = []
+    for control in reg_info.get("controls") or []:
+        for rule in control.get("derived_from") or []:
+            if any(w.get("field") == key for w in rule.get("when") or []):
+                lines.append(f"Read by tool control {control['name']} (reads as {rule['value']})")
+        for value, assignments in (control.get("sets") or {}).items():
+            for a in assignments:
+                if a.get("field") == key:
+                    lines.append(f"Set by tool control {control['name']} = {value} (writes {a['value']})")
+    return lines
 
 
 def format_width(width: int) -> str:
@@ -553,6 +883,9 @@ DOCUMENT: Dict[str, Any] | None = _REGISTER_DATA.get("document")
 # Upper-cased table number -> REGISTERS key (specification data objects only; empty for devices).
 TABLES: Dict[str, str] = build_table_index(REGISTERS)
 SPEC_LINKS = load_spec_links()
+CAUTIONS_FILE = "cautions.json"
+DICTIONARIES_FILE = "tool_xml_dictionaries.json"
+CAUTIONS = load_cautions()
 
 
 # ---------------------------------------------------------------------------
@@ -580,9 +913,11 @@ def read_manifest_keys() -> Dict[str, Any] | None:
 
 def watched_paths() -> List[Path]:
     """The files the served data comes from: the manifest, the data JSON and its schema,
-    and for a device the spec_refs.json links and the specification files they read."""
+    and for a device its cautions.json, tool_xml_dictionaries.json, the spec_refs.json
+    links, and the specification files they read."""
     paths = [MANIFEST_PATH, REGISTERS_PATH, SCHEMA_PATH]
     if not IS_SPECIFICATION:
+        paths += [_MANIFEST_DIR / CAUTIONS_FILE, _MANIFEST_DIR / DICTIONARIES_FILE]
         paths += spec_refs.source_paths(_MANIFEST_DIR, _SERVER_DIR)
     return paths
 
@@ -611,7 +946,7 @@ def reload_data() -> None:
     """Rebuild the served data and the specification links from the files. When a file
     cannot be read or does not fit the manifest, keep serving what was loaded earlier and
     log a warning; the next change to any watched file tries again."""
-    global _REGISTER_DATA, REGISTERS, ALIASES, DOCUMENT, TABLES, SPEC_LINKS
+    global _REGISTER_DATA, REGISTERS, ALIASES, DOCUMENT, TABLES, SPEC_LINKS, CAUTIONS
     keys = read_manifest_keys()
     if keys is not None and keys != _MANIFEST_KEYS:
         changed = [k for k in STARTUP_MANIFEST_KEYS if keys[k] != (_MANIFEST_KEYS or {}).get(k)]
@@ -633,6 +968,11 @@ def reload_data() -> None:
                     "data objects" if IS_SPECIFICATION else "registers", REGISTERS_PATH)
     if IS_SPECIFICATION:
         return
+    try:
+        CAUTIONS = read_cautions(_MANIFEST_DIR / CAUTIONS_FILE)
+    except Exception as exc:
+        logger.warning("Reload of %s failed, still serving the cautions loaded earlier: %s",
+                       _MANIFEST_DIR / CAUTIONS_FILE, exc)
     try:
         SPEC_LINKS = spec_refs.load(_MANIFEST_DIR, _SERVER_DIR)
     except Exception as exc:
@@ -750,9 +1090,36 @@ DEVICE_TOOL_DESCRIPTIONS: Dict[str, str] = {
         "keyword can return many registers. Use get_register when you know the name,\n"
         "and list_registers to browse names and addresses.\n"
         "\n"
+        "A register also matches by its TI tool name (e.g. txidentity) and by the name\n"
+        "or key of one of its fields (the key looks like globalsystemconfig_i2ctimeout_34_3).\n"
+        "A match on a field that TI's tool hides adds no register: without\n"
+        "include_hidden the reply only counts those hidden fields and names their\n"
+        "register and bits.\n"
+        "\n"
+        "Hidden fields: some devices (the TPS25751) merge TI's tool XML with the\n"
+        "manual. A field or register that TI's tool hides and the manual does not\n"
+        "document is folded by default into one line, for example \"bits 111:24: 7\n"
+        "fields hidden by TI's tool (pass include_hidden=true)\". These fields are\n"
+        "not verified on hardware, and no hidden field carries TI guidance, so keep\n"
+        "the tool default or the value in a TI-built image unless TI confirms\n"
+        "otherwise. Caution notes for folded fields still print under the fold line.\n"
+        "include_hidden=true prints the fields in full under that caution. On a device\n"
+        "with no hidden data (the BQ25798) it is accepted and ignored.\n"
+        "\n"
+        "Where the data comes from TI's tool XML, a field also prints its key, source\n"
+        "(TRM, XML), tool default, control type, Range (min to max in steps, the\n"
+        "tool's scale; the raw-to-physical conversion is not asserted), flags, the\n"
+        "condition under which the tool shows it, the tool's own checks (\"TI tool\n"
+        "check:\"; \"TI left this message blank\" marks a blank one), and a lock mark.\n"
+        "A register also prints \"Tool controls\" (no bits of their own; the tool\n"
+        "derives them from fields), its app config record length, and whether the\n"
+        "tool hides it. A register the manual lacks says \"Reset: not in the TRM\".\n"
+        "\n"
         "Args:\n"
-        "    query: Register name or part of it, address (e.g. 0x1A), or keyword\n"
-        "        (e.g. \"interrupt\")\n"
+        "    query: Register name or part of it, address (e.g. 0x1A), tool name, field\n"
+        "        name or key, or keyword (e.g. \"interrupt\")\n"
+        "    include_hidden: Print fields that TI's tool hides in full (default false);\n"
+        "        ignored for a device without hidden data\n"
     ),
     "explain_bitfield": (
         "Show the bit fields of one register that match a query, with the register's\n"
@@ -772,9 +1139,33 @@ DEVICE_TOOL_DESCRIPTIONS: Dict[str, str] = {
         "line saying where its bits land in that object: the field it equals, part of\n"
         "a field, the fields it spans, or the whole object.\n"
         "\n"
+        "A field also matches by its key. Under each matched field the reply names the\n"
+        "tool controls that read or set it.\n"
+        "\n"
+        "Hidden fields: some devices (the TPS25751) merge TI's tool XML with the\n"
+        "manual. A field or register that TI's tool hides and the manual does not\n"
+        "document is folded by default into one line, for example \"bits 111:24: 7\n"
+        "fields hidden by TI's tool (pass include_hidden=true)\". These fields are\n"
+        "not verified on hardware, and no hidden field carries TI guidance, so keep\n"
+        "the tool default or the value in a TI-built image unless TI confirms\n"
+        "otherwise. Caution notes for folded fields still print under the fold line.\n"
+        "include_hidden=true prints the fields in full under that caution. On a device\n"
+        "with no hidden data (the BQ25798) it is accepted and ignored.\n"
+        "\n"
+        "Where the data comes from TI's tool XML, a field also prints its key, source\n"
+        "(TRM, XML), tool default, control type, Range (min to max in steps, the\n"
+        "tool's scale; the raw-to-physical conversion is not asserted), flags, the\n"
+        "condition under which the tool shows it, the tool's own checks (\"TI tool\n"
+        "check:\"; \"TI left this message blank\" marks a blank one), and a lock mark.\n"
+        "A register also prints \"Tool controls\" (no bits of their own; the tool\n"
+        "derives them from fields), its app config record length, and whether the\n"
+        "tool hides it. A register the manual lacks says \"Reset: not in the TRM\".\n"
+        "\n"
         "Args:\n"
         "    register: Register name, with spaces or underscores, any case\n"
-        "    field: Field name or part of it, or a word from its description\n"
+        "    field: Field name or part of it, its key, or a word from its description\n"
+        "    include_hidden: Print matched fields that TI's tool hides in full (default\n"
+        "        false, which folds them); ignored for a device without hidden data\n"
     ),
     "list_registers": (
         "List every register of the device in address order: address, name, width in\n"
@@ -783,7 +1174,11 @@ DEVICE_TOOL_DESCRIPTIONS: Dict[str, str] = {
         "\n"
         "Use it to see the whole register map in one call, check register sizes, or\n"
         "find a register's exact name before calling get_register. It shows no\n"
-        "descriptions or bit fields.\n"
+        "descriptions or bit fields. A register that TI's tool hides is marked\n"
+        "\"[hidden in TI tool]\" and is always listed. Where the data comes from TI's\n"
+        "tool XML, the line adds its sources (TRM, XML), its app config record length\n"
+        "when that differs from the width, and \"no TRM reset\" for a register the manual\n"
+        "lacks. Hidden data needs no argument here.\n"
     ),
     "get_register": (
         "Look up one register by name and return it in full: address, width, reset,\n"
@@ -803,9 +1198,31 @@ DEVICE_TOOL_DESCRIPTIONS: Dict[str, str] = {
         "Cite the Source line when a register fact goes into code or a debugging\n"
         "conclusion.\n"
         "\n"
+        "Hidden fields: some devices (the TPS25751) merge TI's tool XML with the\n"
+        "manual. A field or register that TI's tool hides and the manual does not\n"
+        "document is folded by default into one line, for example \"bits 111:24: 7\n"
+        "fields hidden by TI's tool (pass include_hidden=true)\". These fields are\n"
+        "not verified on hardware, and no hidden field carries TI guidance, so keep\n"
+        "the tool default or the value in a TI-built image unless TI confirms\n"
+        "otherwise. Caution notes for folded fields still print under the fold line.\n"
+        "include_hidden=true prints the fields in full under that caution. On a device\n"
+        "with no hidden data (the BQ25798) it is accepted and ignored.\n"
+        "\n"
+        "Where the data comes from TI's tool XML, a field also prints its key, source\n"
+        "(TRM, XML), tool default, control type, Range (min to max in steps, the\n"
+        "tool's scale; the raw-to-physical conversion is not asserted), flags, the\n"
+        "condition under which the tool shows it, the tool's own checks (\"TI tool\n"
+        "check:\"; \"TI left this message blank\" marks a blank one), and a lock mark.\n"
+        "A register also prints \"Tool controls\" (no bits of their own; the tool\n"
+        "derives them from fields), its app config record length, and whether the\n"
+        "tool hides it. A register the manual lacks says \"Reset: not in the TRM\".\n"
+        "\n"
         "Args:\n"
         "    name: Register name as the source document gives it, with spaces or\n"
         "        underscores, any case\n"
+        "    include_hidden: Print fields and tool controls that TI's tool hides in\n"
+        "        full (default false, which folds them); ignored for a device without\n"
+        "        hidden data\n"
     ),
 }
 
@@ -816,6 +1233,8 @@ SPECIFICATION_TOOL_DESCRIPTIONS: Dict[str, str] = {
         "Args:\n"
         "    query: Data object name, alias, table number (e.g. \"6.34\" or \"Table 6.34\"),\n"
         "        or search term\n"
+        "    include_hidden: Accepted so every server has the same signature; ignored,\n"
+        "        because a specification has no hidden data\n"
     ),
     "explain_bitfield": (
         "Get detailed information about a specific field within a data object.\n"
@@ -828,6 +1247,8 @@ SPECIFICATION_TOOL_DESCRIPTIONS: Dict[str, str] = {
         "    register: Data object name, alias, or table number (e.g. \"6.34\" or\n"
         "        \"Table 6.34\"), case-insensitive\n"
         "    field: Field or sub-field name, or part of the name\n"
+        "    include_hidden: Accepted so every server has the same signature; ignored,\n"
+        "        because a specification has no hidden data\n"
     ),
     "list_registers": (
         "List every data object with its table number, width and source page.\n"
@@ -845,6 +1266,8 @@ SPECIFICATION_TOOL_DESCRIPTIONS: Dict[str, str] = {
         "Args:\n"
         "    name: Data object name or alias, with spaces or underscores, or its\n"
         "        table number (e.g. \"6.34\" or \"Table 6.34\")\n"
+        "    include_hidden: Accepted so every server has the same signature; ignored,\n"
+        "        because a specification has no hidden data\n"
     ),
 }
 
@@ -901,13 +1324,13 @@ def register_resource(reg_name: str) -> str:
     class_name = f"{CLASS_PREFIX}{title_key}"
     var_name = key.lower().replace("_", "")
 
-    fields_text = "\n".join(f"  • {f}" for f in reg_info["fields"])
+    fields_text = render_fields(reg_info, False)
     return f"""{DEVICE_NAME} {key} Register (Address: {reg_info['address']})
 
-{source_line(reg_info)}Description: {reg_info['description']}
+{source_line(reg_info)}{visibility_line(reg_info)}Description: {description_text(reg_info)}
 
 {spec_block(reg_info)}Bit Fields:
-{fields_text}
+{fields_text}{render_controls(reg_info, False)}
 
 Usage in Code:
 ```cpp
@@ -966,12 +1389,28 @@ if not IS_SPECIFICATION:
 # Tools
 # ---------------------------------------------------------------------------
 
+def field_hits(reg_info: Dict[str, Any], query: str) -> tuple[List[int], List[int]]:
+    """Indexes of the keyed, non-RESERVED fields whose name or key contains the query,
+    split into those TI's tool shows and those it hides. Plain device data has no keys."""
+    q = query.strip().lower()
+    visible: List[int] = []
+    hidden: List[int] = []
+    if IS_SPECIFICATION or not q:
+        return visible, hidden
+    for i, f in enumerate(reg_info["raw_fields"]):
+        if (f.get("key") and f.get("name", "").upper() != "RESERVED"
+                and (q in f["key"].lower() or q in f.get("name", "").lower())):
+            (hidden if is_hidden(f) else visible).append(i)
+    return visible, hidden
+
+
 @mcp.tool(description=tool_description("search_register"))
 @serving
-def search_register(query: str) -> str:
+def search_register(query: str, include_hidden: bool = False) -> str:
     """Search registers or data objects; see the *_TOOL_DESCRIPTIONS tables for behavior."""
     q = query.upper()
     results: List[str] = []
+    hidden_notes: List[str] = []  # registers whose only matches are fields TI's tool hides
 
     for reg_name, reg_info in REGISTERS.items():
         if IS_SPECIFICATION:
@@ -984,34 +1423,47 @@ def search_register(query: str) -> str:
                     f"{object_body(reg_info)}"
                 )
             continue
-        if (q in reg_name
-                or q in reg_info["address"].upper()
-                or q.lower() in reg_info["description"].lower()):
-            fields_text = "\n".join(f"  • {f}" for f in reg_info["fields"])
+        visible_hits, hidden_hits = field_hits(reg_info, query)
+        by_register = (q in reg_name
+                       or q in reg_info["address"].upper()
+                       or q.lower() in reg_info["description"].lower()
+                       or q.lower() in ((reg_info.get("tool") or {}).get("name") or "").lower())
+        if by_register or visible_hits or (include_hidden and hidden_hits):
             results.append(
                 f"**{reg_name} Register (Address: {reg_info['address']})**\n"
-                f"Width: {reg_info['width']} bits, Reset: {reg_info['reset']}\n"
-                f"{source_line(reg_info)}"
-                f"{reg_info['description']}\n\n"
+                f"Width: {width_text(reg_info)}, Reset: {reset_text(reg_info)}\n"
+                f"{source_line(reg_info)}{visibility_line(reg_info)}"
+                f"{description_text(reg_info)}\n\n"
                 f"{spec_block(reg_info)}"
-                f"Bit Fields:\n{fields_text}"
+                f"Bit Fields:\n{render_fields(reg_info, include_hidden)}"
+                f"{scale_note(reg_info, include_hidden)}{render_controls(reg_info, include_hidden)}"
             )
+        elif hidden_hits:
+            where = ", ".join(format_span(reg_info["raw_fields"][i]["bit_field"]) for i in hidden_hits)
+            hidden_notes.append(f"{reg_name} ({reg_info['address']}): {len(hidden_hits)} "
+                                f"hidden field{'s' if len(hidden_hits) != 1 else ''} ({where})")
 
+    hidden_text = ""
+    if hidden_notes:
+        total = sum(int(n.split(": ")[1].split(" ")[0]) for n in hidden_notes)
+        hidden_text = (f"\n\n{total} field{'s' if total != 1 else ''} hidden by TI's tool also "
+                       f"match '{query}' ({HIDDEN_FOLD_HINT} to see them): " + "; ".join(hidden_notes))
     if not results:
         if IS_SPECIFICATION:
             return f"No data objects found matching query: {query}"
-        return f"No registers found matching query: {query}"
+        return f"No registers found matching query: {query}" + hidden_text
 
     kind = "Data Object" if IS_SPECIFICATION else "Register"
     return (
         f"{DEVICE_NAME} {kind} Search Results for '{query}':\n\n"
         + "\n\n---\n\n".join(results)
+        + hidden_text
     )
 
 
 @mcp.tool(description=tool_description("explain_bitfield"))
 @serving
-def explain_bitfield(register: str, field: str) -> str:
+def explain_bitfield(register: str, field: str, include_hidden: bool = False) -> str:
     """Show the matching fields of one register or data object; see the *_TOOL_DESCRIPTIONS tables."""
     key = lookup_key(register)
     if key is None:
@@ -1065,16 +1517,20 @@ def explain_bitfield(register: str, field: str) -> str:
             f"{description}\n"
             f"Matching Fields:\n{matching_text}"
         )
-    matching_text = "\n".join(f"  • {reg_info['fields'][i]}{field_spec_lines(reg_info, i)}"
-                              for i in indexes)
+    matching_text = render_fields(reg_info, include_hidden, indexes, spec_lines=True)
+    touching = ""
+    for i in indexes:
+        lines = controls_touching(reg_info, reg_info["raw_fields"][i].get("key", ""))
+        touching += "".join(f"\n  {reg_info['field_names'][i]}: {line}" for line in lines)
     return (
         f"{note}"
         f"**{key} Register — {heading}**\n\n"
         f"Register Address: {reg_info['address']}\n"
-        f"{source_line(reg_info)}"
-        f"Register Description: {reg_info['description']}\n\n"
+        f"{source_line(reg_info)}{visibility_line(reg_info)}"
+        f"Register Description: {description_text(reg_info)}\n\n"
         f"{spec_block(reg_info, indexes)}"
-        f"Matching Fields:\n{matching_text}"
+        f"Matching Fields:\n{matching_text}{scale_note(reg_info, include_hidden, indexes)}"
+        + (f"\n\nTool controls that touch these fields:{touching}" if touching else "")
     )
 
 
@@ -1092,16 +1548,23 @@ def list_registers() -> str:
     lines = [f"{DEVICE_NAME} registers ({len(REGISTERS)})" + (f", source: {source}" if source else "")]
     for reg_name, reg_info in sorted(REGISTERS.items(), key=lambda kv: int(kv[1]["address"], 16)):
         page = f", p.{reg_info['source_page']}" if reg_info.get("source_page") else ""
+        record = f", record {reg_info['record_bytes']} bytes" if reg_info.get("record_bytes") else ""
+        reset = f"reset {reg_info['reset']}" if reg_info["reset"] is not None else "no TRM reset"
+        origin = ""
+        if reg_info.get("has_tool_data"):
+            kinds = {"document": "TRM", "tool_asset": "XML"}
+            origin = ", sources " + "+".join(kinds.get(s.get("kind"), s.get("id", "?")) for s in reg_info["sources"])
+        hidden = " [hidden in TI tool]" if reg_info.get("visible") is False else ""
         lines.append(
             f"  {reg_info['address']}  {reg_name}  {reg_info['width']} bits"
-            f" ({-(-reg_info['width'] // 8)} bytes), reset {reg_info['reset']}{page}"
+            f" ({-(-reg_info['width'] // 8)} bytes){record}, {reset}{page}{origin}{hidden}"
         )
     return "\n".join(lines)
 
 
 @mcp.tool(description=tool_description("get_register"))
 @serving
-def get_register(name: str) -> str:
+def get_register(name: str, include_hidden: bool = False) -> str:
     """Look up one register or data object by name; see the *_TOOL_DESCRIPTIONS tables."""
     key = lookup_key(name)
     if key is None:
@@ -1120,7 +1583,6 @@ def get_register(name: str) -> str:
         )
 
     reg_info = REGISTERS[key]
-    fields_text = "\n".join(f"  • {f}" for f in reg_info["fields"])
     if IS_SPECIFICATION:
         description = f"Description: {reg_info['description']}\n\n" if reg_info["description"] else "\n"
         return (
@@ -1132,12 +1594,13 @@ def get_register(name: str) -> str:
     return (
         f"**{key} Register**\n\n"
         f"Address: {reg_info['address']}\n"
-        f"Width: {reg_info['width']} bits\n"
-        f"Reset: {reg_info['reset']}\n"
-        f"{source_line(reg_info)}"
-        f"Description: {reg_info['description']}\n\n"
+        f"Width: {width_text(reg_info)}\n"
+        f"Reset: {reset_text(reg_info)}\n"
+        f"{source_line(reg_info)}{visibility_line(reg_info)}"
+        f"Description: {description_text(reg_info)}\n\n"
         f"{spec_block(reg_info)}"
-        f"Bit Fields:\n{fields_text}"
+        f"Bit Fields:\n{render_fields(reg_info, include_hidden)}"
+        f"{scale_note(reg_info, include_hidden)}{render_controls(reg_info, include_hidden)}"
     )
 
 
