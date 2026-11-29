@@ -90,7 +90,7 @@ CHECKS = ("reset", "coverage", "width", "values", "access", "description", "text
 # TI's tool XML with the TRM data one finding per register and kind, and an issue
 # names the kind it explains in "kind".
 TOOL_XML_KINDS = ("offset", "name", "field-name", "width", "extent", "bits", "access", "reset", "values",
-                  "straddle", "constants", "merge", "unresolved-path", "flags")
+                  "straddle", "duplicate-id", "constants", "merge", "unresolved-path", "flags")
 REQUIRED = ("id", "document", "page", "check", "severity", "summary", "description", "status")
 # An issue's "register" names a device register by hex offset ('48h') or a
 # specification data object by table number ('6.34').

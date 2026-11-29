@@ -297,13 +297,37 @@ def range_line(scale: Dict[str, Any]) -> str:
 
 
 def variant_text(variant: Dict[str, Any]) -> str:
-    """'Layout variant UFP1 VDO, used when <selector> is 0h' for a sub-field's variant."""
+    """'Layout variant UFP1 VDO, used when <selector> is 0h and <other> is 2h' for a sub-field's variant.
+
+    A selector that is a tool control has no bits: the text then says how the control follows
+    from record fields (derived_from, the first rule that holds wins, in decimal as the XML
+    writes it), or that the record does not give it (selectable_from_record false)."""
     text = f"Layout variant '{variant.get('name', '')}'"
     if variant.get("selector"):
         text += f", used when {variant['selector']} is {', '.join(variant.get('when') or [])}"
     elif variant.get("condition"):
         text += f", used when {variant['condition']}"
+    for extra in variant.get("and") or []:
+        text += f" and {extra['selector']} is {', '.join(extra.get('when') or [])}"
+    if variant.get("derived_from"):
+        rules = "; ".join(
+            f"{rule['value']} when " + " and ".join(f"{w['field']} is {', '.join(w['values'])}" for w in rule["when"])
+            for rule in variant["derived_from"])
+        text += (f". The selector is a TI tool control, not record bits; it takes, in order: {rules}; "
+                 f"otherwise {variant.get('default_value', '?')} (values in decimal)")
+    elif variant.get("selectable_from_record") is False:
+        text += ". The selector is a TI tool control that the record bits do not give: this layout cannot be selected from the record"
     return text
+
+
+def also_named_lines(item: Dict[str, Any]) -> List[str]:
+    """One line per other XML name for the same bits (5Ch bit 97)."""
+    out = []
+    for other in item.get("also_named") or []:
+        cond = other.get("shown_if") or {}
+        when = cond.get("resolved") or cond.get("text")
+        out.append(f"The TI tool also names these bits '{other.get('name', '')}'" + (f" when {when}" if when else ""))
+    return out
 
 
 def tool_fact_lines(item: Dict[str, Any], sources: Dict[str, Any] | None, indent: str,
@@ -330,6 +354,7 @@ def tool_fact_lines(item: Dict[str, Any], sources: Dict[str, Any] | None, indent
         lines.append("; ".join(parts))
     if item.get("variant"):
         lines.append(variant_text(item["variant"]))
+    lines += also_named_lines(item)
     control = item.get("control_type")
     if control:
         lines.append(f"TI tool control: {control}"
@@ -1111,6 +1136,12 @@ DEVICE_TOOL_DESCRIPTIONS: Dict[str, str] = {
         "tool's scale; the raw-to-physical conversion is not asserted), flags, the\n"
         "condition under which the tool shows it, the tool's own checks (\"TI tool\n"
         "check:\"; \"TI left this message blank\" marks a blank one), and a lock mark.\n"
+        "A sub-field that is one layout of a union prints \"Layout variant\" with the\n"
+        "selector value it needs and any further conditions (\"and ... is ...\", for\n"
+        "example the APDO Type of a TX Source PDO). When the selector is a tool control,\n"
+        "the line says how the control follows from record fields, or that the record\n"
+        "does not give it. Bits that the XML names twice print \"The TI tool also names\n"
+        "these bits ...\".\n"
         "A register also prints \"Tool controls\" (no bits of their own; the tool\n"
         "derives them from fields), its app config record length, and whether the\n"
         "tool hides it. A register the manual lacks says \"Reset: not in the TRM\".\n"
@@ -1157,6 +1188,12 @@ DEVICE_TOOL_DESCRIPTIONS: Dict[str, str] = {
         "tool's scale; the raw-to-physical conversion is not asserted), flags, the\n"
         "condition under which the tool shows it, the tool's own checks (\"TI tool\n"
         "check:\"; \"TI left this message blank\" marks a blank one), and a lock mark.\n"
+        "A sub-field that is one layout of a union prints \"Layout variant\" with the\n"
+        "selector value it needs and any further conditions (\"and ... is ...\", for\n"
+        "example the APDO Type of a TX Source PDO). When the selector is a tool control,\n"
+        "the line says how the control follows from record fields, or that the record\n"
+        "does not give it. Bits that the XML names twice print \"The TI tool also names\n"
+        "these bits ...\".\n"
         "A register also prints \"Tool controls\" (no bits of their own; the tool\n"
         "derives them from fields), its app config record length, and whether the\n"
         "tool hides it. A register the manual lacks says \"Reset: not in the TRM\".\n"
@@ -1213,6 +1250,12 @@ DEVICE_TOOL_DESCRIPTIONS: Dict[str, str] = {
         "tool's scale; the raw-to-physical conversion is not asserted), flags, the\n"
         "condition under which the tool shows it, the tool's own checks (\"TI tool\n"
         "check:\"; \"TI left this message blank\" marks a blank one), and a lock mark.\n"
+        "A sub-field that is one layout of a union prints \"Layout variant\" with the\n"
+        "selector value it needs and any further conditions (\"and ... is ...\", for\n"
+        "example the APDO Type of a TX Source PDO). When the selector is a tool control,\n"
+        "the line says how the control follows from record fields, or that the record\n"
+        "does not give it. Bits that the XML names twice print \"The TI tool also names\n"
+        "these bits ...\".\n"
         "A register also prints \"Tool controls\" (no bits of their own; the tool\n"
         "derives them from fields), its app config record length, and whether the\n"
         "tool hides it. A register the manual lacks says \"Reset: not in the TRM\".\n"

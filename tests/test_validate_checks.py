@@ -441,6 +441,21 @@ def _compare_xml(trm=None, xml=None, defaults=(), straddles=(), committed=None, 
     return report.findings
 
 
+def test_one_field_id_on_the_same_bits_twice_is_a_duplicate_id_finding():
+    xml = _xml_register()
+    xml["fields"] = [
+        _xml_field(0, 8, "Mode", [["0h", "Off"], ["1h", "On"]], field_id="ex_mode_0_8", group_path=["G"]),
+        _xml_field(8, 8, "Level", field_id="ex_level_8_8", group_path=["G"]),
+        _xml_field(8, 8, "HPD Level", field_id="ex_level_8_8", group_path=["G"]),
+        # a layout of a Reference, a different group, and different bits are not duplicates
+        _xml_field(0, 8, "Mode again", field_id="ex_mode_0_8", group_path=["G"], variant="A"),
+        _xml_field(8, 8, "Level", field_id="ex_level_8_8", group_path=["H"]),
+    ]
+    findings = _compare_xml(xml=xml)
+    assert [(f.kind, f.where.split()[0]) for f in findings] == [("duplicate-id", "10h")]
+    assert "'Level' and 'HPD Level'" in findings[0].message
+
+
 def test_matching_xml_and_trm_give_no_findings():
     assert _compare_xml() == []
 

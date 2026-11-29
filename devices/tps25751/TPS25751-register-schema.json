@@ -236,8 +236,8 @@
     },
     "fieldKey": {
       "type": "string",
-      "pattern": "^[A-Za-z0-9_()\\-]+$",
-      "description": "Unique key within the register: the XML Field_ID (<reg>_<name>_<low>_<len>), or the same pattern built from the XML register name for a field the XML lacks; a repeated id gets _2. The XML writes some ids in mixed case (misccontrol_PDSpecMinorVer_3_4), kept as written."
+      "pattern": "^[a-z0-9][a-z0-9_]*$",
+      "description": "Unique key within the register: the XML Field_ID (<reg>_<name>_<low>_<len>), or the same pattern built from the XML register name for a field the XML lacks; a repeated id gets _2. The merge normalizes it to lower case letters, digits, and underscores (merge_tool_xml.normalize_key): the XML's mixed-case ids (misccontrol_PDSpecMinorVer_3_4) are lower-cased, a parenthesis becomes an underscore or is dropped (txidentity_ufpconnectortype(legacy)_190_2 is txidentity_ufpconnectortype_legacy_190_2), and a hyphen becomes an underscore. Keys are stable: a later merge keeps them."
     },
     "valueKey": {
       "type": "string",
@@ -683,7 +683,7 @@
     },
     "variant": {
       "type": "object",
-      "description": "A union alternative (merge rule 3): this sub-field holds when the selector has one of the when values. condition is the XML Derived or Reference text, recorded verbatim and not evaluated.",
+      "description": "A union alternative (merge rule 3): this sub-field holds when the selector has one of the when values and every condition of 'and' holds. condition is the XML Derived or Reference text, recorded verbatim and not evaluated. When the selector is a control, which has no bits, derived_from and default_value say how its value follows from record fields (the first rule whose conditions all hold gives the value, else default_value), or selectable_from_record is false when it cannot be read from the record.",
       "required": [
         "name",
         "selector",
@@ -716,9 +716,71 @@
         },
         "condition": {
           "type": "string"
+        },
+        "and": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Further conditions that must all hold, each on a sibling sub-field of the same parent: the 32h APDO layouts share Supply Type 3h and differ in APDO Type (0h SPR PPS, 2h SPR AVS; USB PD R3.3 Tables 6.13 and 6.15). Taken from the sub-field's VisibleIf.",
+          "items": {
+            "type": "object",
+            "required": [
+              "selector",
+              "when"
+            ],
+            "properties": {
+              "selector": {
+                "$ref": "#/$defs/controlRef"
+              },
+              "when": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/valueKey"
+                },
+                "uniqueItems": true
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "derived_from": {
+          "$ref": "#/$defs/control/properties/derived_from"
+        },
+        "default_value": {
+          "$ref": "#/$defs/valueKey",
+          "description": "The Derived fallback of a control selector, when no derived_from rule holds."
+        },
+        "selectable_from_record": {
+          "const": false,
+          "description": "Present only as false: the selector is a control whose value the record bits do not give (no Derived text, or one naming a field outside the record), so a consumer cannot tell which layout holds from the record."
         }
       },
       "additionalProperties": false
+    },
+    "alsoNamed": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Other XML fields that define the same bits under the same Field_ID and group (5Ch bit 97: Open Drain Output Enable, and HPD Open Drain Output Enable when the GPIO 1 mux is 2). They are one field of the record; the XML gives it a second name under another condition.",
+      "items": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "shown_if": {
+            "$ref": "#/$defs/fieldCommon/properties/shown_if"
+          }
+        },
+        "additionalProperties": false
+      }
     },
     "fieldCommon": {
       "description": "Properties shared by fields and sub-fields. Without sources, a field is a TRM field.",
@@ -756,6 +818,9 @@
         },
         "key": {
           "$ref": "#/$defs/fieldKey"
+        },
+        "also_named": {
+          "$ref": "#/$defs/alsoNamed"
         },
         "sources": {
           "$ref": "#/$defs/sourceList"

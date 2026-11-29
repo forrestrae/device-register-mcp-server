@@ -684,6 +684,18 @@
       "status": "open"
     },
     {
+      "id": "5Ch-xml-duplicate-id",
+      "document": "TOOL_XML_0.8",
+      "page": 48,
+      "register": "5Ch",
+      "check": "tool-xml",
+      "kind": "duplicate-id",
+      "severity": "S3-Minor",
+      "summary": "5Ch IO Config: the XML defines bit 97 twice under one Field_ID, as two fields with different names",
+      "description": "Tool XML v0.8 defines bit 97 of register 5Ch twice, both with Field_ID gpioconfig_gpiooden_97_1 and the same group (GPIO 1): Open Drain Output Enable, shown when the GPIO 1 multiplexing is 0 and the event category is output, and HPD Open Drain Output Enable, shown when the multiplexing is 2. The multiplexing control (gpioconfig_gpiomuxsel_gpio1) offers only the value 0, and it has no bits of its own. The TRM (SLVUCR8B Table 3-28, page 48) has one Open Drain Output Enable field with a bit per GPIO. The merged data holds one sub-field for bit 97 and lists the HPD name as also_named, with its condition.",
+      "status": "open"
+    },
+    {
       "id": "5Ch-xml-reset",
       "document": "TOOL_XML_0.8",
       "page": 48,

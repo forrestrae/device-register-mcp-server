@@ -302,12 +302,32 @@ may carry these keys. Absent means the source has no such fact.
   `tool` (`name`, `mode`, `permission`, `port`); `record_bytes` (the app config record
   length, where it differs from width / 8); `controls` (tool controls that carry no bits
   of their own). `reset` is required only when the TRM is a source.
-- Field: `key` (required, unique, the stable identifier for tools and the write lock);
+- Field: `key` (required, unique, the stable identifier for tools and the write lock; every
+  key matches `^[a-z0-9][a-z0-9_]*$`, which the schema's `fieldKey` and a test enforce.
+  The merge derives it from the XML `Field_ID` through `normalize_key`: lower case, a
+  parenthesis to an underscore or dropped, a hyphen to an underscore, so
+  `misccontrol_PDSpecMinorVer_3_4` is `misccontrol_pdspecminorver_3_4` and
+  `txidentity_ufpconnectortype(legacy)_190_2` is `txidentity_ufpconnectortype_legacy_190_2`.
+  `tests/test_tool_xml.py` pins the 20 renames, and a rename is a change of the contract);
   `exposure` (`documented`, `tool`, or `tool_hidden`); `visible`; `tool_default`; `default_text`
   (the verbatim `GUI_Default`, always stored); `control_type`; `scale_units` (verbatim);
   `scale` (`min`, `max`, `step`, `unit`); `flags`; `group`; `shown_if`; `tool_checks`;
   `tool_dependent_registers`; `tool_override`; `tool_locked`; `subfields`. A subfield
-  adds `variant` (`selector`, `when`, `condition`) where a union layout selects it.
+  adds `variant` (`selector`, `when`, `condition`) where a union layout selects it. A
+  layout holds when the selector has a `when` value and every `and` condition (`selector`,
+  `when`) holds: the 32h APDO layouts share Supply Type 3h and are split by APDO Type
+  (0h SPR PPS, 2h SPR AVS; USB PD R3.3 Tables 6.13 and 6.15; APDO Type 01b, EPR AVS, has
+  no layout). When the selector is a tool control, which has no bits (47h Product Type
+  VDO 0 and 2), `derived_from` and `default_value` copy the control's rules: the first
+  rule whose `field` values hold gives the control's value, else `default_value`, with
+  the values in the XML's decimal. That is the merge's reading of the XML Derived text,
+  not confirmed on hardware. `selectable_from_record: false` marks a control that the
+  record bits do not give. At most one layout of a field is active for any record, which
+  `tests/test_appconfig_records.py` checks for the fixture records. A field or
+  sub-field may carry `also_named`: other XML fields that define the same bits under the
+  same Field_ID and group (5Ch bit 97 is Open Drain Output Enable, and HPD Open Drain
+  Output Enable when the GPIO 1 mux is 2). They are one field of the record; the XML
+  duplication is the known issue `5Ch-xml-duplicate-id`.
 - `tool_default` is set only by the merge rules: a NumericSpin or Numeric value when the
   division by the step is exact and fits the field, or the integer default of a DropDown,
   CheckBox, or RadioButton. It is never filled in silently. Generated RESERVED fields
@@ -736,7 +756,7 @@ the tests report a finding that matches an open or reported issue as a warning r
 than an error, which keeps the offline check meaningful without the PDF. A recorded
 issue that no longer reproduces is flagged so it can be marked `fixed`.
 
-The 28 TPS25751 issues with document `TOOL_XML_0.8` and check `tool-xml` record where
+The 29 TPS25751 issues with document `TOOL_XML_0.8` and check `tool-xml` record where
 TI's tool XML v0.8 and the TRM disagree, by register and kind (`TOOL_XML_KINDS` in
 `tools/document_issues.py` lists the kinds). `validate_registers.py --xml` reports the
 findings they explain as warnings. Without a matching issue, a `tool-xml` finding is an error. The tool XML has no

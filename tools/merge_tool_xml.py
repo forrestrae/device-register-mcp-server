@@ -30,7 +30,14 @@ The rules are the "Merge rules" of docs/plans/tps25751-tool-xml-source-of-truth.
 * Defaults: ``tool_xml.default_raw`` (merge rule 4, with the signed rule the user
   approved for the four 95h fields).
 * Keys: the XML ``Field_ID``; ``_2`` for a repeated id; ``<reg>_<slug>_<low>_<len>``
-  for a field the XML lacks.
+  for a field the XML lacks. Every key is then normalized to ``^[a-z0-9][a-z0-9_]*$``
+  (``normalize_key``); the old-to-new list is in the summary.
+* Duplicates: XML fields with one Field_ID, the same bits, and the same group are one
+  field; the others are carried as ``also_named`` (5Ch bit 97).
+* Layout conditions: a sub-field in a Reference layout whose VisibleIf tests a sibling
+  sub-field gets that test as ``variant.and`` (the 32h APDO Type). A layout selected by
+  a control gets the control's ``derived_from`` and ``default_value``, or
+  ``selectable_from_record: false``.
 """
 
 from __future__ import annotations
@@ -104,6 +111,39 @@ class MergeError(RuntimeError):
 
 def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+# Every key the merge writes (field, sub-field, control) matches this pattern. The schema's
+# fieldKey carries the same pattern, and a test compares them.
+KEY_RE = re.compile(r"^[a-z0-9][a-z0-9_]*$")
+SHOWN_CONDITION_RE = re.compile(r"\[([^\[\]]+)\]\.Value=\[([^\[\]]*)\]")
+
+
+def normalize_key(key: str) -> str:
+    """The XML Field_ID in the key pattern: lower case, ``(`` to ``_``, ``)`` dropped, any
+    other character outside ``[a-z0-9_]`` (the hyphen) to ``_``. Raises on a key that
+    cannot match the pattern."""
+    out = key.lower().replace("(", "_").replace(")", "")
+    out = re.sub(r"[^a-z0-9_]", "_", out)
+    if not KEY_RE.match(out):
+        raise MergeError(f"key {key!r} does not normalize to {KEY_RE.pattern}")
+    return out
+
+
+def value_numbers(spec: str) -> list[int] | None:
+    """``0`` -> [0]; ``1,2`` -> [1, 2]; ``1:3`` -> [1, 2, 3]; None for an open range (``5:``)."""
+    out: list[int] = []
+    for part in value_spec(spec):
+        low, _, high = part.partition(":")
+        try:
+            first = int(low, 0)
+            last = int(high, 0) if ":" in part else first
+        except ValueError:
+            return None
+        if last < first:
+            return None
+        out.extend(range(first, last + 1))
+    return out or None
 
 
 def parse_bits(bit_field: str) -> tuple[int, int]:
@@ -333,18 +373,53 @@ class Merge:
         self.notes: list[str] = []
         self.straddles: list[str] = []
         self.defaults: list[dict] = []  # comparisons of tool_default against TRM reset
+        self.renamed: list[dict] = []  # keys changed by normalize_key: register, old, new
+        # id(duplicate XML field) -> the first XML field with the same id, bits, and group
+        self.duplicate_of: dict[int, dict] = {}
+        self.duplicates: dict[int, list[dict]] = {}  # id(first) -> its duplicates
+        self.duplicate_lines: list[str] = []
 
     # pass 1: keys and the path index
 
+    def find_duplicates(self, address: int) -> None:
+        """XML fields that define the same bits twice under one Field_ID and group.
+
+        The XML does this for 5Ch bit 97: one id, one bit, two names that the GPIO 1 mux
+        value selects. They are one field of the record, so the first is kept and the
+        rest are carried as ``also_named``. A field in a Reference layout is never one."""
+        x = self.xml[address]
+        first: dict[tuple, dict] = {}
+        for f in x["fields"]:
+            if f["virtual_control"] or f["variant"]:
+                continue
+            ident = (f["field_id"], f["offset"], f["bit_length"], tuple(f["group_path"]))
+            if ident not in first:
+                first[ident] = f
+                continue
+            self.duplicate_of[id(f)] = first[ident]
+            self.duplicates.setdefault(id(first[ident]), []).append(f)
+            low, high = xml_range(f)
+            self.duplicate_lines.append(
+                f"{offset_key(address)} {f['field_id']} (bits {high}:{low}): {first[ident]['display_name'].strip()!r} "
+                f"and {f['display_name'].strip()!r} share one Field_ID and the same bits")
+
     def assign_keys(self) -> None:
+        taken: dict[str, str] = {}  # normalized key -> the XML key it came from, per register
         for address in self.scope:
             x = self.xml[address]
             self.paths.add_register(address, x["display_name"], (self.trm.get(address) or {}).get("name", ""))
+            self.find_duplicates(address)
             used: dict[str, int] = {}
             keys = {}
+            taken.clear()
             for f in x["fields"]:
+                groups = groups_of(f)
+                if id(f) in self.duplicate_of:
+                    key = keys[id(self.duplicate_of[id(f)])]
+                    keys[id(f)] = key
+                    self.paths.add_field(address, groups, f["display_name"], key)
+                    continue
                 if f["virtual_control"]:
-                    groups = groups_of(f)
                     base_id = re.sub(r"_\d+_\d+$", "", f["field_id"])
                     key = f"{base_id}_{slug(groups[-1] if groups else f['display_name'])}"
                 else:
@@ -354,8 +429,14 @@ class Merge:
                     key = f"{key}_{used[key]}"
                     if key in used:
                         raise MergeError(f"{offset_key(address)}: generated key {key} collides")
-                keys[id(f)] = key
-                self.paths.add_field(address, groups_of(f), f["display_name"], key)
+                new = normalize_key(key)
+                if taken.get(new, key) != key:
+                    raise MergeError(f"{offset_key(address)}: keys {taken[new]} and {key} both normalize to {new}")
+                taken[new] = key
+                if new != key:
+                    self.renamed.append({"register": offset_key(address), "old": key, "new": new})
+                keys[id(f)] = new
+                self.paths.add_field(address, groups, f["display_name"], new)
             self.keys[address] = keys
 
     # pass 2: registers
@@ -374,7 +455,20 @@ class Merge:
             merged["document"] = self.base["document"]
         merged["sources"] = sources
         merged["registers"] = registers
+        self.check_keys(registers)
         return merged
+
+    def check_keys(self, registers: list[dict]) -> None:
+        """Every field, sub-field, and control key matches KEY_RE and is unique in its register."""
+        for r in registers:
+            seen: set[str] = set()
+            for item in [*walk(r["fields"]), *r.get("controls", [])]:
+                key = item["key"]
+                if not KEY_RE.match(key):
+                    raise MergeError(f"{r['offset']}: key {key!r} does not match {KEY_RE.pattern}")
+                if key in seen:
+                    raise MergeError(f"{r['offset']}: key {key!r} is not unique")
+                seen.add(key)
 
     def xml_facts(self, address: int, f: dict, where: str) -> dict:
         """The XML facts of a wire field, in output order, without name/access/reset."""
@@ -473,7 +567,28 @@ class Merge:
             origin["tool_default"] = self.xml_id
         result = {**out, "key": facts.pop("key"), "sources": [self.xml_id], "origin": origin,
                   "exposure": self.exposure(address, f), **facts}
+        self.add_also_named(address, f, result)
         return result
+
+    def add_also_named(self, address: int, f: dict, result: dict) -> None:
+        """``also_named``: the other XML fields that define the same bits under the same id."""
+        others = self.duplicates.get(id(f))
+        if not others:
+            return
+        groups_by_path = {tuple(g["path"]): g for g in self.xml[address]["groups"]}
+        out = []
+        for other in others:
+            where = f"{offset_key(address)} {other['field_id']}"
+            entry = {"name": other["display_name"].strip()}
+            description = other["description"].strip()
+            if description and description != (f["description"] or "").strip():
+                entry["description"] = description
+            shown = joined_shown_if(other, groups_by_path)
+            if shown:
+                resolved = self.paths.substitute(shown, where)
+                entry["shown_if"] = {"text": shown} if resolved == shown else {"text": shown, "resolved": resolved}
+            out.append(entry)
+        result["also_named"] = out
 
     def merged_field(self, address: int, t: dict, f: dict) -> dict:
         """A TRM field and the XML field with the same bits."""
@@ -495,8 +610,10 @@ class Merge:
             origin["tool_default"] = self.xml_id
             self.compare_default(address, out["name"], facts["key"], hex_int(t["reset"]) if "reset" in t else None,
                                  facts["tool_default"], t["bit_field"])
-        return {**out, "key": facts.pop("key"), "sources": [TRM_ID, self.xml_id], "origin": origin,
-                "exposure": "documented", **facts}
+        result = {**out, "key": facts.pop("key"), "sources": [TRM_ID, self.xml_id], "origin": origin,
+                  "exposure": "documented", **facts}
+        self.add_also_named(address, f, result)
+        return result
 
     def trm_field(self, address: int, t: dict, key: str, low: int | None = None, high: int | None = None) -> dict:
         """A TRM field without an XML equal; with low/high, a piece of a RESERVED range."""
@@ -543,15 +660,59 @@ class Merge:
                 if label not in values:
                     self.notes.append(f"{offset_key(address)} {f['field_id']}: selector label {label!r} "
                                       f"is not a value of {selector['field_id']}")
-            return {"name": name, "selector": self.keys[address][id(selector)], "when": when,
-                    "condition": selector["reference"]}
+            out = {"name": name, "selector": self.keys[address][id(selector)], "when": when,
+                   "condition": selector["reference"]}
+            if selector["virtual_control"]:
+                out.update(self.control_selection(address, selector))
+            return out
         self.notes.append(f"{offset_key(address)} {f['field_id']}: no selector names layout {name!r}")
         return {"name": name, "selector": None, "when": [], "condition": ""}
+
+    def control_selection(self, address: int, selector: dict) -> dict:
+        """What a consumer needs to evaluate a control that selects a layout.
+
+        A control has no bits of its own. When its Derived text parses and every field it
+        names is a field of the record, ``derived_from`` (the rules, in the XML's order)
+        and ``default_value`` say how its value follows from record bits. Otherwise
+        ``selectable_from_record`` is false: the layout cannot be read from the record."""
+        key = self.keys[address][id(selector)]
+        where = f"{offset_key(address)} control {key}"
+        record_keys = {self.keys[address][id(m)] for m in self.xml[address]["fields"] if not m["virtual_control"]}
+        parsed = self.parse_derived(address, selector["derived"], where) if selector["derived"] else None
+        if parsed is None or not all(w["field"] in record_keys for rule in parsed[0] for w in rule["when"]):
+            return {"selectable_from_record": False}
+        rules, default = parsed
+        return {"derived_from": rules, "default_value": default}
+
+    def variant_conditions(self, address: int, sub: dict, members: list[dict]) -> list[dict]:
+        """The conditions of a layout beyond its selector: ``[sibling].Value=[N]`` in the
+        sub-field's resolved VisibleIf, where the sibling is a sub-field of the same parent.
+
+        The 32h APDO layouts (SPR PPS, SPR AVS) share Supply Type 3h and differ in APDO Type."""
+        resolved = (sub.get("shown_if") or {}).get("resolved")
+        if not resolved:
+            return []
+        siblings = {self.keys[address][id(m)] for m in members} - {sub["key"]}
+        out = []
+        for piece in resolved.split(";"):
+            m = SHOWN_CONDITION_RE.fullmatch(piece.strip())
+            if not m or m.group(1) not in siblings:
+                continue
+            numbers = value_numbers(m.group(2))
+            if numbers is None:
+                self.notes.append(f"{sub['key']}: layout condition {piece.strip()!r} has an open value range; "
+                                  "left in shown_if only")
+                continue
+            out.append({"selector": m.group(1), "when": [hex_key(n) for n in numbers]})
+        return out
 
     def subfield(self, address: int, f: dict, members: list[dict]) -> dict:
         sub = self.xml_field(address, f, top=False)
         if f["variant"]:
             sub["variant"] = self.variant_of(address, f, members)
+            more = self.variant_conditions(address, sub, members)
+            if more:
+                sub["variant"]["and"] = more
         return sub
 
     def selected_variant(self, address: int, members: list[dict]) -> str | None:
@@ -683,7 +844,7 @@ class Merge:
         record = RECORD_OVERRIDES.get(address, x["byte_length"])
         width = 8 * WIDTH_OVERRIDES.get(address, x["byte_length"])
         label = offset_key(address)
-        wire = [f for f in x["fields"] if not f["virtual_control"]]
+        wire = [f for f in x["fields"] if not f["virtual_control"] and id(f) not in self.duplicate_of]
         controls = [f for f in x["fields"] if f["virtual_control"]]
         for f in wire:
             if xml_range(f)[1] >= width:
@@ -997,6 +1158,8 @@ def summary(merge: Merge, merged: dict) -> dict:
         },
         "disagreements": [d for d in merge.defaults if not d["agree"]],
         "straddles": list(merge.straddles),
+        "duplicate_ids": list(merge.duplicate_lines),
+        "renamed_keys": list(merge.renamed),
         "unresolved_paths": sorted(set(merge.paths.unresolved)),
         "notes": list(dict.fromkeys(merge.notes)),
     }
@@ -1018,6 +1181,12 @@ def print_summary(s: dict) -> None:
     print(f"straddles: {len(s['straddles'])}")
     for line in s["straddles"]:
         print(f"  {line}")
+    print(f"duplicate ids: {len(s['duplicate_ids'])}")
+    for line in s["duplicate_ids"]:
+        print(f"  {line}")
+    print(f"renamed keys: {len(s['renamed_keys'])}")
+    for r in s["renamed_keys"]:
+        print(f"  {r['register']} {r['old']} -> {r['new']}")
     print(f"unresolved paths: {len(s['unresolved_paths'])}")
     for where, path in s["unresolved_paths"]:
         print(f"  {where}: [{path}]")
@@ -1039,6 +1208,10 @@ def findings_markdown(s: dict) -> str:
               f"tool default {d['tool_default']}" for d in s["disagreements"]]
     lines += ["", f"## Straddles ({len(s['straddles'])})", ""]
     lines += [f"- {line}" for line in s["straddles"]] or ["None: no XML wire field crosses a TRM field boundary."]
+    lines += ["", f"## Duplicate ids ({len(s['duplicate_ids'])})", ""]
+    lines += [f"- {line}" for line in s["duplicate_ids"]] or ["None."]
+    lines += ["", f"## Renamed keys ({len(s['renamed_keys'])})", ""]
+    lines += [f"- {r['register']} `{r['old']}` to `{r['new']}`" for r in s["renamed_keys"]] or ["None."]
     lines += ["", f"## Unresolved paths ({len(s['unresolved_paths'])})", ""]
     lines += [f"- {where}: `[{path}]`" for where, path in s["unresolved_paths"]]
     lines += ["", f"## Merge notes ({len(s['notes'])})", ""]

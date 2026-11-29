@@ -1145,6 +1145,7 @@ KIND_TITLES = {
     "reset": "TRM field reset differs from the XML default (GUI_Default, Port1)",
     "values": "value table differs",
     "straddle": "XML field crosses a TRM field boundary",
+    "duplicate-id": "XML defines the same bits twice under one Field_ID",
     "constants": "register tags differ from the constants of v0.8",
     "merge": "the merged file differs from merge(base, XML)",
 }
@@ -1173,6 +1174,9 @@ def compare_xml(base: dict, model: dict, merge_result, merged: dict, committed: 
     reset        TRM field reset vs XML GUI_Default (the merge's confirmed-defaults comparison)
     values       a TRM field and the same-bits XML field have different value keys or text
     straddle     an XML field crosses a TRM field boundary (from the merge)
+    duplicate-id two XML wire fields of a register have the same Field_ID, bits, and group
+                 and sit in no Reference layout (5Ch bit 97); the merge keeps the first and
+                 lists the others as also_named
     constants    Virtual, Global_Reg, Manual_Edit differ from True, False, FALSE, or
                  Manual_Edit_Comments is not empty (all XML registers)
     merge        the committed registers_file is not merge(base, XML)
@@ -1247,6 +1251,20 @@ def compare_xml(base: dict, model: dict, merge_result, merged: dict, committed: 
     for line in merge_result.straddles:
         offset = line.split()[0]
         add(offset, "straddle", line)
+    for x in model["registers"]:
+        first: dict[tuple, dict] = {}
+        for f in x["fields"]:
+            if f["virtual_control"] or f.get("variant") or not f.get("field_id"):
+                continue
+            ident = (f["field_id"], f["offset"], f["bit_length"], tuple(f.get("group_path") or ()))
+            if ident not in first:
+                first[ident] = f
+                continue
+            offset = f"{x['address']:X}h"
+            labels.setdefault(offset, f"{offset} {x['display_name']}")
+            hi, lo = _xml_range(f)
+            add(offset, "duplicate-id", f"{f['field_id']} (bits {hi}:{lo}): {first[ident]['display_name'].strip()!r} "
+                                        f"and {f['display_name'].strip()!r}")
 
     for x in model["registers"]:
         got = {k: x[k] for k in XML_CONSTANTS}

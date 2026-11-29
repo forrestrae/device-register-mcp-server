@@ -323,8 +323,8 @@ MERGED_BY_OFFSET = {r["offset"]: r for r in MERGED["registers"]}
 NEW_REGISTERS = [f"{a:X}h" for a in EXTRA_REGISTERS]
 
 # Pinned merge results for XML v0.8 and SLVUCR8B. A change here is a change in the data.
-CONFIRMED_DEFAULTS = (626, 641)  # agree, compared
-CONFIRMED_BY_KIND = {"field": [348, 351], "subfield": [278, 290]}
+CONFIRMED_DEFAULTS = (625, 640)  # agree, compared (5Ch bit 97 is one field, not two)
+CONFIRMED_BY_KIND = {"field": [348, 351], "subfield": [277, 289]}
 UNRESOLVED = [("5Ch gpioconfig_gpio0event_288_8", "Global System Configuration:TBT Controller Type")]
 
 
@@ -474,6 +474,124 @@ def test_unions_name_their_selector():
     assert vdo0["bit_field"] == "135-104" and vdo0["tool_default"] == "65000002h"
 
 
+def test_layout_conditions_name_real_keys():
+    for reg in MERGED["registers"]:
+        keys = {f["key"] for f in walk(reg["fields"])} | {c["key"] for c in reg.get("controls", [])}
+        record_keys = {f["key"] for f in walk(reg["fields"])}
+        for f in walk(reg["fields"]):
+            v = f.get("variant")
+            if not v:
+                continue
+            for c in v.get("and", []):
+                assert c["selector"] in record_keys and c["when"], (reg["offset"], f["key"])
+            for rule in v.get("derived_from", []):
+                assert all(w["field"] in record_keys for w in rule["when"]), (reg["offset"], f["key"])
+            assert ("derived_from" in v) == ("default_value" in v), (reg["offset"], f["key"])
+            assert not ("derived_from" in v and v.get("selectable_from_record") is False)
+            if v["selector"] not in record_keys:  # a control: the record must give it, or say it does not
+                assert "derived_from" in v or v.get("selectable_from_record") is False, (reg["offset"], f["key"])
+
+
+def test_apdo_layouts_are_split_by_apdo_type():
+    """USB PD R3.3 Tables 6.13 (SPR PPS, APDO Type 00b) and 6.15 (SPR AVS, 10b)."""
+    for n, low in enumerate((56, 88, 120, 152, 184, 216), start=2):
+        pdo = next(f for f in MERGED_BY_OFFSET["32h"]["fields"] if f["name"] == f"TX Source PDO {n}")
+        apdo = [s for s in pdo["subfields"] if s.get("variant", {}).get("name") == "TX Source Cap APDO"]
+        type_key = f"txsourcecaps_apdotype_{low + 28}_2"
+        by_type = {}
+        for s in apdo:
+            if s["key"] == type_key:
+                assert "and" not in s["variant"]
+                continue
+            (cond,) = s["variant"]["and"]
+            assert cond["selector"] == type_key
+            by_type.setdefault(tuple(cond["when"]), []).append(s["name"])
+        assert by_type == {
+            ("0h",): ["Maximum Current", "Minimum Voltage", "Maximum Voltage", "PPS Power Limited"],
+            ("2h",): ["Maximum Current for 15V-20V", "Maximum Current for 9V-15V", "Peak Current"],
+        }, n
+
+
+def test_bit_97_of_5ch_is_one_field_with_a_second_name():
+    parent = next(f for f in MERGED_BY_OFFSET["5Ch"]["fields"] if f["key"] == "gpioconfig_opendrainoutputenable_96_13")
+    at_97 = [s for s in parent["subfields"] if s["bit_field"] == "97-97"]
+    assert [s["key"] for s in at_97] == ["gpioconfig_gpiooden_97_1"]
+    assert at_97[0]["also_named"] == [{
+        "name": "HPD Open Drain Output Enable",
+        "shown_if": {"text": "[IO Config:GPIO 1:Multiplexing for GPIO 1 Pin].Value=[2]",
+                     "resolved": "[gpioconfig_gpiomuxsel_gpio1].Value=[2]"}}]
+    assert not any(k.endswith("_97_1_2") for k in (s["key"] for s in walk(parent["subfields"])))
+
+
+def test_tx_identity_product_type_layouts_say_how_the_control_follows_the_record():
+    for vdo in ("txidentity_producttypevdo0_104_32", "txidentity_producttypevdo2_168_32"):
+        parent = next(f for f in MERGED_BY_OFFSET["47h"]["fields"] if f["key"] == vdo)
+        variants = [s["variant"] for s in parent["subfields"]]
+        assert len(variants) == 17 and all("derived_from" in v and v["default_value"] == "3h" for v in variants)
+        assert {w["field"] for v in variants for r in v["derived_from"] for w in r["when"]} == {
+            "txidentity_producttypeufp_35_3", "txidentity_producttypedfp_31_3"}
+        assert all(v["selector"].startswith("txidentity_producttypevdo") for v in variants)
+
+
+KEY_RENAMES = {
+    "2Bh": {
+        "misccontrol_PDSpecMinorVer_3_4": "misccontrol_pdspecminorver_3_4",
+        "misccontrol_PDSpecMinorRevision_33_4": "misccontrol_pdspecminorrevision_33_4",
+    },
+    "47h": {
+        "txidentity_ufpconnectortype(legacy)_126_2": "txidentity_ufpconnectortype_legacy_126_2",
+        "txidentity_dfpconnectortype(legacy)_126_2": "txidentity_dfpconnectortype_legacy_126_2",
+        "txidentity_ufpconnectortype(legacy)_190_2": "txidentity_ufpconnectortype_legacy_190_2",
+        "txidentity_dfpconnectortype(legacy)_190_2": "txidentity_dfpconnectortype_legacy_190_2",
+        "txidentity_non-specdata_104_31": "txidentity_non_specdata_104_31",
+        "txidentity_non-specdata_168_31": "txidentity_non_specdata_168_31",
+    },
+    "32h": {f"txsourcecaps_maximumcurrentfor{r}_{low}_10": f"txsourcecaps_maximumcurrentfor{r.replace('-', '_')}_{low}_10"
+            for r, lows in (("15v-20v", (56, 88, 120, 152, 184, 216)), ("9v-15v", (66, 98, 130, 162, 194, 226)))
+            for low in lows},
+}
+
+
+@needs_xml
+def test_key_renames_are_pinned(merge_result):
+    """The old-to-new key list of the commit message; a key is stable, so a change here is a data change."""
+    from merge_tool_xml import summary
+
+    renamed = summary(merge_result[2], merge_result[0])["renamed_keys"]
+    got = {}
+    for r in renamed:
+        got.setdefault(r["register"], {})[r["old"]] = r["new"]
+    assert got == KEY_RENAMES
+    assert sum(len(v) for v in KEY_RENAMES.values()) == 20
+
+
+@needs_xml
+def test_the_xml_duplicate_of_bit_97_is_found_once(merge_result):
+    from merge_tool_xml import summary
+
+    lines = summary(merge_result[2], merge_result[0])["duplicate_ids"]
+    assert len(lines) == 1 and lines[0].startswith("5Ch gpioconfig_gpiooden_97_1 (bits 97:97)")
+
+
+def test_normalize_key():
+    from merge_tool_xml import MergeError, normalize_key
+
+    assert normalize_key("misccontrol_PDSpecMinorVer_3_4") == "misccontrol_pdspecminorver_3_4"
+    assert normalize_key("txidentity_ufpconnectortype(legacy)_190_2") == "txidentity_ufpconnectortype_legacy_190_2"
+    assert normalize_key("txsourcecaps_maximumcurrentfor15v-20v_56_10") == "txsourcecaps_maximumcurrentfor15v_20v_56_10"
+    assert normalize_key("already_fine_1_2") == "already_fine_1_2"
+    for bad in ("", "_leading", "(x)"):
+        with pytest.raises(MergeError):
+            normalize_key(bad)
+
+
+def test_value_numbers():
+    from merge_tool_xml import value_numbers
+
+    assert value_numbers("0") == [0] and value_numbers("1,2") == [1, 2] and value_numbers("1:3") == [1, 2, 3]
+    assert value_numbers("5:") is None and value_numbers("3:1") is None and value_numbers("") is None
+
+
 def test_generated_gaps_have_no_tool_default():
     gaps = [f for r in MERGED["registers"] for f in r["fields"] if is_generated_gap(f)]
     assert gaps and all("tool_default" not in f for f in gaps)
@@ -556,7 +674,7 @@ COMPARISON_FINDINGS = [
     ("16h", "reset"), ("1Ah", "values"), ("26h", "values"), ("27h", "width"), ("27h", "values"),
     ("28h", "values"), ("29h", "values"), ("2Dh", "values"), ("32h", "reset"), ("32h", "values"),
     ("33h", "reset"), ("35h", "width"), ("35h", "extent"), ("37h", "values"), ("3Fh", "values"),
-    ("40h", "values"), ("48h", "values"), ("5Ch", "field-name"), ("5Ch", "reset"), ("70h", "name"),
+    ("40h", "values"), ("48h", "values"), ("5Ch", "field-name"), ("5Ch", "reset"), ("5Ch", "duplicate-id"), ("70h", "name"),
     ("70h", "values"), ("77h", "reset"), ("7Bh", "name"), ("98h", "width"),
 ]
 
