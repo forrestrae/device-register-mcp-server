@@ -1,0 +1,37 @@
+[
+  {
+    "register": "27h",
+    "key": "globalsystemconfig_i2cecvoltagethreshold_40_1",
+    "name": "I2C EC Voltage Threshold",
+    "risk": "Selects the I2C_EC pull-up voltage (0h = 1.8 V, 1h = 3.3 V). A value that does not match the board's pull-up rail can make the I2C_EC bus unreliable. The XML description says 1.8 V is the default while its GUI_Default is 0x1 (3.3 V), so take the value from a TI-built image for the board.",
+    "source": "TI tool XML v0.8, register globalsystemconfig, field globalsystemconfig_i2cecvoltagethreshold_40_1 (Visible=False). SLVUCR8B marks bits 111:24 RESERVED."
+  },
+  {
+    "register": "27h",
+    "key": "globalsystemconfig_i2c2svoltagethreshold_41_1",
+    "name": "I2C 2T Voltage Threshold",
+    "risk": "Selects the I2Ct pull-up voltage (0h = 1.8 V, 1h = 3.3 V). I2Ct is the host bus, so a value that does not match the board's pull-up rail can make the host lose access to the controller. The XML description says 1.8 V is the default while its GUI_Default is 0x1 (3.3 V), so take the value from a TI-built image for the board.",
+    "source": "TI tool XML v0.8, register globalsystemconfig, field globalsystemconfig_i2c2svoltagethreshold_41_1 (Visible=False). SLVUCR8B marks bits 111:24 RESERVED."
+  },
+  {
+    "register": "27h",
+    "key": "globalsystemconfig_i2ctimeout_34_3",
+    "name": "I2C Timeout",
+    "risk": "Sets how long SCL may be held low before the controller resets its I2C target hardware (25 ms to 1000 ms; tool default 6h, 175 ms). Another value changes when the controller drops a stalled host transfer, which can break host access on I2Ct or keep the bus held longer.",
+    "source": "TI tool XML v0.8, register globalsystemconfig, field globalsystemconfig_i2ctimeout_34_3 (Visible=False). SLVUCR8B marks bits 111:24 RESERVED."
+  },
+  {
+    "register": "27h",
+    "key": "globalsystemconfig_disableeepromupdates_37_1",
+    "name": "Disable EEPROM Updates",
+    "risk": "When set, the controller does not allow EEPROM updates. Setting it can block later configuration or patch updates written to the EEPROM through the controller.",
+    "source": "TI tool XML v0.8, register globalsystemconfig, field globalsystemconfig_disableeepromupdates_37_1 (Visible=False). SLVUCR8B marks bits 111:24 RESERVED."
+  },
+  {
+    "register": "27h",
+    "key": "globalsystemconfig_deadbatteryautoclear_111_1",
+    "name": "Dead Battery Auto Clear",
+    "risk": "When set (tool default 1h), the controller reads the battery voltage from the BQ charger and may clear the dead battery flag on its own, using the settings in External DCDC Parameters (95h). Changing it changes how the controller leaves dead-battery operation at power-up.",
+    "source": "TI tool XML v0.8, register globalsystemconfig, field globalsystemconfig_deadbatteryautoclear_111_1 (Visible=False). SLVUCR8B marks bits 111:24 RESERVED."
+  }
+]

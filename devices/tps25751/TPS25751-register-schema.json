@@ -921,6 +921,16 @@
           "type": "boolean",
           "description": "XML Lock=TRUE: TI's tool does not let the user edit this field."
         },
+        "tool_derivation": {
+          "type": "object",
+          "description": "XML Derived and Update_DerivingValues on a wire field (not a tool control), verbatim and not interpreted. update_deriving is the Update_DerivingValues content as XML text, each Condition with its Value attribute.",
+          "minProperties": 1,
+          "properties": {
+            "derived": {"type": "string"},
+            "update_deriving": {"type": "string"}
+          },
+          "additionalProperties": false
+        },
         "subfields": {
           "type": "array",
           "minItems": 1,

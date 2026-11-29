@@ -308,3 +308,238 @@ def test_every_default_text_and_odd_shapes(model):
     assert len(gpio) == 11
     # Each parsed value table keeps the verbatim string it came from.
     assert all(f["scale_units"].startswith("[") for f in fields if f["values"])
+
+
+# --- The merge (tools/merge_tool_xml.py) ------------------------------------------------
+
+import json  # noqa: E402
+
+from merge_tool_xml import EXTRA_REGISTERS, build, dump  # noqa: E402
+
+DEVICE = ROOT / "devices/tps25751"
+MANIFEST = DEVICE / "device.json"
+MERGED = json.loads((DEVICE / "tps25751_registers_extracted.json").read_text())
+MERGED_BY_OFFSET = {r["offset"]: r for r in MERGED["registers"]}
+NEW_REGISTERS = [f"{a:X}h" for a in EXTRA_REGISTERS]
+
+# Pinned merge results for XML v0.8 and SLVUCR8B. A change here is a change in the data.
+CONFIRMED_DEFAULTS = (626, 641)  # agree, compared
+CONFIRMED_BY_KIND = {"field": [348, 351], "subfield": [278, 290]}
+UNRESOLVED = [("5Ch gpioconfig_gpio0event_288_8", "Global System Configuration:TBT Controller Type")]
+
+
+def walk(fields):
+    for f in fields:
+        yield f
+        yield from walk(f.get("subfields", []))
+
+
+def is_generated_gap(f):
+    """A RESERVED the merge made for bits that neither the TRM nor any XML field covers."""
+    return f["name"] == "RESERVED" and f["sources"] == ["TOOL_XML_0.8"] and f["origin"] == {"layout": "TOOL_XML_0.8"}
+
+
+def bits_of(f):
+    high, low = (int(p) for p in f["bit_field"].split("-"))
+    return low, high
+
+
+@pytest.fixture(scope="module")
+def merge_result():
+    merged, dictionaries, merge, registers_path, dictionaries_path = build(MANIFEST)
+    return merged, dictionaries, merge, registers_path, dictionaries_path
+
+
+@needs_xml
+def test_merge_is_deterministic(merge_result):
+    merged, dictionaries, *_ = merge_result
+    again, again_dictionaries, *_ = build(MANIFEST)
+    assert dump(again) == dump(merged)
+    assert dump(again_dictionaries) == dump(dictionaries)
+
+
+@needs_xml
+def test_merged_equals_committed(merge_result):
+    merged, dictionaries, _, registers_path, dictionaries_path = merge_result
+    assert dump(merged) == registers_path.read_text(encoding="utf-8")
+    assert dump(dictionaries) == dictionaries_path.read_text(encoding="utf-8")
+
+
+@needs_xml
+def test_merge_summary_pins(merge_result):
+    from merge_tool_xml import summary
+
+    s = summary(merge_result[2], merge_result[0])
+    assert (s["confirmed_defaults_agree"], s["confirmed_defaults_compared"]) == CONFIRMED_DEFAULTS
+    assert s["confirmed_defaults_by_kind"] == CONFIRMED_BY_KIND
+    assert s["straddles"] == []
+    assert s["unresolved_paths"] == UNRESOLVED
+
+
+def test_merged_has_45_registers():
+    assert len(MERGED["registers"]) == 45
+    trm = json.loads((DEVICE / "tps25751_registers_trm.json").read_text())
+    assert {r["offset"] for r in MERGED["registers"]} == {r["offset"] for r in trm["registers"]} | set(NEW_REGISTERS)
+
+
+def test_every_register_tiles():
+    for reg in MERGED["registers"]:
+        owner = {}
+        for f in reg["fields"]:
+            low, high = bits_of(f)
+            for b in range(low, high + 1):
+                assert b not in owner, f"{reg['offset']} bit {b}: {f['key']} and {owner[b]}"
+                owner[b] = f["key"]
+            for sub in walk(f.get("subfields", [])):
+                slow, shigh = bits_of(sub)
+                assert low <= slow and shigh <= high, f"{reg['offset']} {sub['key']} outside {f['key']}"
+        assert sorted(owner) == list(range(reg["width"])), reg["offset"]
+        assert reg.get("record_bytes", reg["width"] // 8) <= reg["width"] // 8
+
+
+def test_keys_are_unique_per_register():
+    for reg in MERGED["registers"]:
+        keys = [f["key"] for f in walk(reg["fields"])] + [c["key"] for c in reg.get("controls", [])]
+        assert len(keys) == len(set(keys)), reg["offset"]
+
+
+def test_widths_and_records():
+    assert (MERGED_BY_OFFSET["98h"]["width"], MERGED_BY_OFFSET["98h"]["record_bytes"]) == (96, 11)
+    assert MERGED_BY_OFFSET["35h"]["width"] == 128 and "record_bytes" not in MERGED_BY_OFFSET["35h"]
+    assert MERGED_BY_OFFSET["27h"]["width"] == 112
+    assert [r["offset"] for r in MERGED["registers"] if "record_bytes" in r] == ["98h"]
+
+
+def test_new_registers_are_hidden_and_have_tool_defaults():
+    for offset in NEW_REGISTERS:
+        reg = MERGED_BY_OFFSET[offset]
+        assert reg["exposure"] == "tool_hidden" and reg["sources"] == ["TOOL_XML_0.8"]
+        assert "reset" not in reg
+        for f in walk(reg["fields"]):
+            assert f["exposure"] == "tool_hidden", (offset, f["key"])
+            if is_generated_gap(f):
+                assert "tool_default" not in f, (offset, f["key"])
+            else:
+                # Every field the XML defines, the group-span parents included.
+                assert f["sources"] == ["TOOL_XML_0.8"] and "tool_default" in f, (offset, f["key"])
+        for c in reg.get("controls", []):
+            assert c["exposure"] == "tool_hidden"
+
+
+def test_95h_signed_defaults():
+    fields = {f["key"]: f for f in MERGED_BY_OFFSET["95h"]["fields"]}
+    for name in ("vlsbuv_0_32", "vcode0uv_32_32", "ilsbua_64_32", "icode0ua_96_32"):
+        f = fields[f"extdcdcparams_{name}"]
+        assert f["tool_default"] == "0h"
+        assert f["scale"] == {"min": -2147483647, "max": 2147483647, "step": 1, "unit": f["scale"]["unit"]}
+
+
+def test_32h_pdo1_defaults_agree_with_trm_reset():
+    pdo1 = next(f for f in MERGED_BY_OFFSET["32h"]["fields"] if f["name"] == "TX Source PDO 1")
+    assert pdo1["reset"] == "2601912Ch"
+    subs = {s["key"]: s for s in pdo1["subfields"]}
+    current, voltage = subs["txsourcecaps_txsourcepdo1_24_10"], subs["txsourcecaps_txsourcepdo1_34_10"]
+    assert (current["tool_default"], voltage["tool_default"]) == ("12Ch", "64h")
+    reset = int(pdo1["reset"][:-1], 16)
+    low = bits_of(pdo1)[0]
+    for sub in (current, voltage):
+        slow, shigh = bits_of(sub)
+        assert (reset >> (slow - low)) & ((1 << (shigh - slow + 1)) - 1) == int(sub["tool_default"][:-1], 16)
+
+
+def test_27h_reserved_split_and_exposure():
+    fields = {f["key"]: f for f in MERGED_BY_OFFSET["27h"]["fields"]}
+    timeout = fields["globalsystemconfig_i2ctimeout_34_3"]
+    assert (timeout["exposure"], timeout["tool_default"], timeout["sources"]) == ("tool_hidden", "6h", ["TOOL_XML_0.8"])
+    assert fields["globalsystemconfig_reserved_24_10"]["sources"] == ["SLVUCR8B"]
+    pp1 = fields["globalsystemconfig_pp1config_8_3"]
+    assert (pp1["exposure"], pp1["reset"], pp1["tool_default"]) == ("documented", "1h", "1h")
+    assert pp1["sources"] == ["SLVUCR8B", "TOOL_XML_0.8"]
+
+
+def test_unions_name_their_selector():
+    for reg in MERGED["registers"]:
+        keys = {f["key"] for f in walk(reg["fields"])} | {c["key"] for c in reg.get("controls", [])}
+        variants = {f["variant"]["name"] for f in walk(reg["fields"]) if "variant" in f}
+        for f in walk(reg["fields"]):
+            if "variant" in f:
+                assert f["variant"]["selector"] in keys and f["variant"]["when"], (reg["offset"], f["key"])
+        for c in reg.get("controls", []):
+            assert set(c.get("selects", {}).values()) <= variants
+    pdo2 = next(f for f in MERGED_BY_OFFSET["32h"]["fields"] if f["name"] == "TX Source PDO 2")
+    apdo = [s for s in pdo2["subfields"] if s.get("variant", {}).get("name") == "TX Source Cap APDO"]
+    assert apdo and {s["variant"]["selector"] for s in apdo} == {"txsourcecaps_txsourcepdo2_86_2"}
+    assert {s["variant"]["when"][0] for s in apdo} == {"3h"}
+    vdo0 = next(f for f in MERGED_BY_OFFSET["47h"]["fields"] if f["name"] == "Product Type VDO 0")
+    assert vdo0["bit_field"] == "135-104" and vdo0["tool_default"] == "65000002h"
+
+
+def test_generated_gaps_have_no_tool_default():
+    gaps = [f for r in MERGED["registers"] for f in r["fields"] if is_generated_gap(f)]
+    assert gaps and all("tool_default" not in f for f in gaps)
+    assert any(f["key"] == "liquiddetectionconfiguration_reserved_83_13" for f in gaps)
+
+
+def test_wire_field_derivations_are_kept_verbatim():
+    derived = {(r["offset"], f["key"]): f["tool_derivation"] for r in MERGED["registers"]
+               for f in walk(r["fields"]) if "tool_derivation" in f}
+    assert sorted({o for o, _ in derived}) == ["5Ch", "77h", "78h"]
+    assert sum(1 for o, k in derived if "gpiointen" in k) == 11
+    assert derived[("77h", "txscedb_sourcepdp_104_7")]["derived"].startswith("sourcepdp_derived_function(")
+    assert set(derived[("78h", "txsourceinfo_porttype_63_1")]) == {"derived", "update_deriving"}
+    assert derived[("78h", "txsourceinfo_dpsport_62_1")]["update_deriving"].startswith('<Condition Value="[1]">')
+
+
+def test_controls():
+    controls = [c for r in MERGED["registers"] for c in r.get("controls", [])]
+    assert len(controls) == 13
+    gpio4 = next(c for c in MERGED_BY_OFFSET["5Ch"]["controls"] if c["key"] == "gpioconfig_gpiomuxsel_gpio4")
+    assert gpio4["sets"]["2h"][0] == {"field": "gpioconfig_gpiomuxsel_132_1", "value": "1h"}
+    assert gpio4["derived_from"][0] == {"value": "2h", "when": [{"field": "gpioconfig_gpiomuxsel_132_1", "values": ["1"]}]}
+    assert gpio4["default_value"] == "0h"
+
+
+def test_gpio_event_values_from_dictionary():
+    event = next(f for f in MERGED_BY_OFFSET["5Ch"]["fields"] if f["name"] == "GPIO 0 Mapped Event")
+    assert event["item_to_map"] == "Dictionaries:GPIOEventDictList"
+    assert event["values"]["0h"] == "Disable (neither)"
+    assert "/" in event["values"]["9Bh"]  # number 155 is listed twice in the dictionary
+
+
+def test_77h_source_pdp_locked():
+    pdp = next(f for f in MERGED_BY_OFFSET["77h"]["fields"] for f in walk([f]) if f["key"] == "txscedb_sourcepdp_104_7")
+    assert pdp["tool_locked"] is True
+
+
+def test_general_block_on_the_tool_xml_source():
+    manifest = json.loads(MANIFEST.read_text())
+    tool = next(s for s in MERGED["sources"] if s["kind"] == "tool_asset")
+    assert {k: v for k, v in tool.items() if k != "general"} == next(
+        s for s in manifest["sources"] if s["kind"] == "tool_asset")
+    assert len(tool["general"]) == 13 and tool["general"]["PortAddress"] == "[Port1=15;Shared=15]"
+    assert all("general" not in s for s in MERGED["sources"] if s["kind"] == "document")
+
+
+def test_cautions_name_hidden_fields():
+    cautions = json.loads((DEVICE / "cautions.json").read_text())
+    names = {c["name"] for c in cautions}
+    assert {"I2C EC Voltage Threshold", "I2C 2T Voltage Threshold", "I2C Timeout", "Disable EEPROM Updates",
+            "Dead Battery Auto Clear"} == names
+    for c in cautions:
+        fields = {f["key"]: f for f in walk(MERGED_BY_OFFSET[c["register"]]["fields"])}
+        assert fields[c["key"]]["exposure"] in ("tool", "tool_hidden")
+        assert fields[c["key"]]["name"] == c["name"]
+
+
+def test_dictionaries_file():
+    data = json.loads((DEVICE / "tool_xml_dictionaries.json").read_text())
+    manifest = json.loads(MANIFEST.read_text())
+    assert data["source_sha256"] == next(s for s in manifest["sources"] if s["kind"] == "tool_asset")["sha256"]
+    names = [d["name"] for d in data["dictionaries"]]
+    assert len(names) == 7 and "I2CEvents" in names
+    i2c = next(d for d in data["dictionaries"] if d["name"] == "I2CEvents")
+    keys = [k for k, _ in i2c["entries"]]
+    assert len(keys) == 162 and len(keys) - len(set(keys)) == 26
+    used = {f["item_to_map"] for r in MERGED["registers"] for f in walk(r["fields"]) if "item_to_map" in f}
+    assert used <= {f"Dictionaries:{n}" for n in names}
+    assert "TPS65994AC EVM" in data["json_block"]["text"]
