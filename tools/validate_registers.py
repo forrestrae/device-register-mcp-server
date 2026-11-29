@@ -11,6 +11,10 @@ Without --pdf, runs checks that need only the JSON:
   access        access types are ones TI uses
   leaked-text   descriptions contain no template text (table titles, "(continued)", ...)
   line-break    descriptions and values contain no line breaks
+  manifest      the feedback block is well formed; sources ids are unique, each
+                entry fits the schema's $defs/source, a tool_asset entry has url,
+                a 64-hex sha256, version, and file; base_registers_file exists and
+                is schema-valid
 
 A specification's data objects (entries with no offset, see server.py) skip the
 offset-uniqueness, width, reset, and access-type checks, and add:
@@ -29,7 +33,10 @@ Findings explained by an entry in the device's known_document_issues.json
 (see document_issues.py) are reported as warnings, so a faithful transcription
 of a flawed document passes without the PDF.
 
-With --pdf, also extracts the document's text layer (extract_registers.py) and checks:
+With --pdf (or --fetch), a manifest with base_registers_file checks that base file,
+the pure document extraction, in place of the merged registers_file; --registers
+overrides both. It also extracts the document's text layer (extract_registers.py)
+and checks:
   document      the JSON's document block matches the PDF's literature number
   summary       every register in the PDF's summary table is in the JSON, and vice versa
   register      name, width and reset match, per register
@@ -284,6 +291,82 @@ def check_schema(data: dict, schema_path: Path, report: Report) -> None:
     for err in sorted(validator.iter_errors(data), key=lambda e: list(e.path)):
         path = "/".join(str(p) for p in err.path) or "(root)"
         report.error("schema", path, err.message)
+
+
+SHA256_RE = re.compile(r"[0-9a-f]{64}")
+TOOL_ASSET_KEYS = ("url", "sha256", "version", "file")
+
+
+def check_manifest(manifest: dict, manifest_path: Path, report: Report) -> None:
+    """Check the manifest's sources list and base_registers_file.
+
+    sources: a list of entries with unique ids. Each entry is checked against the
+    device schema's $defs/source when the schema has one. A tool_asset entry (the
+    tool XML) needs url, a 64-digit lower-case hex sha256, version, and file. The
+    XML General block belongs to the registers JSON, which the merge writes from
+    the XML, so a manifest entry may not carry general.
+    base_registers_file: the file exists, parses, and is valid under schema_file.
+    """
+    where = str(manifest_path)
+    base = manifest_path.resolve().parent
+    schema_path = base / manifest.get("schema_file", "")
+    schema = json.loads(schema_path.read_text()) if manifest.get("schema_file") and schema_path.exists() else None
+
+    sources = manifest.get("sources")
+    if sources is not None:
+        if not isinstance(sources, list):
+            report.error("manifest", where, "sources must be a list of entries")
+            sources = []
+        source_def = (schema or {}).get("$defs", {}).get("source")
+        validator = None
+        if source_def:
+            validator = jsonschema.Draft202012Validator(
+                {"$ref": "#/$defs/source", "$defs": schema["$defs"]})
+        seen: set[str] = set()
+        for index, entry in enumerate(sources):
+            label = f"{where} sources[{index}]"
+            if not isinstance(entry, dict):
+                report.error("manifest", label, "a source entry must be an object")
+                continue
+            sid = entry.get("id")
+            label = f"{where} sources[{index}] {sid}"
+            if not sid:
+                report.error("manifest", label, "source entry has no id")
+            elif sid in seen:
+                report.error("manifest", label, f"source id {sid} is used twice")
+            else:
+                seen.add(sid)
+            if validator:
+                for err in validator.iter_errors(entry):
+                    report.error("manifest", label, err.message)
+            if entry.get("kind") == "tool_asset":
+                for key in TOOL_ASSET_KEYS:
+                    if not entry.get(key):
+                        report.error("manifest", label, f"tool asset has no {key}")
+                if entry.get("sha256") and not SHA256_RE.fullmatch(str(entry["sha256"])):
+                    report.error("manifest", label, "sha256 must be 64 lower-case hex digits")
+            if "general" in entry:
+                report.error("manifest", label,
+                             "general belongs to the registers JSON (the merge copies it from the XML), not the manifest")
+
+    base_file = manifest.get("base_registers_file")
+    if base_file is not None:
+        path = base / base_file
+        if not path.is_file():
+            report.error("manifest", where, f"base_registers_file {base_file} does not exist")
+            return
+        try:
+            base_data = json.loads(path.read_text())
+        except json.JSONDecodeError as exc:
+            report.error("manifest", where, f"base_registers_file {base_file} does not parse: {exc}")
+            return
+        if schema is None:
+            report.warn("schema", str(path), "schema file not found; base_registers_file not validated")
+            return
+        sub = Report()
+        check_schema(base_data, schema_path, sub)
+        for f in sub.findings:
+            report.error("schema", f"{base_file}: {f.where}", f.message)
 
 
 def lookup_name(text: str) -> str:
@@ -783,6 +866,18 @@ def print_report(report: Report, title: str) -> None:
     print(f"\n{report.errors} error(s), {report.warnings} warning(s)")
 
 
+def registers_path(manifest: dict, base: Path, registers: Path | None, compares_pdf: bool) -> Path:
+    """The registers JSON to check: --registers when given; with a PDF, the manifest's
+    base_registers_file when it has one, because the PDF holds only the document's
+    facts and the base file is the pure document extraction under a merged
+    registers_file; otherwise registers_file."""
+    if registers:
+        return Path(registers)
+    if compares_pdf and manifest.get("base_registers_file"):
+        return base / manifest["base_registers_file"]
+    return base / manifest["registers_file"]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("manifest", type=Path, help="the device's device.json")
@@ -797,7 +892,7 @@ def main() -> int:
 
     manifest = json.loads(args.manifest.read_text())
     base = args.manifest.resolve().parent
-    reg_path = args.registers or base / manifest["registers_file"]
+    reg_path = registers_path(manifest, base, args.registers, compares_pdf=bool(args.pdf or args.fetch))
     data = json.loads(Path(reg_path).read_text())
     from extract_registers import document_format
     usbif = document_format(manifest) == "usbif"
@@ -808,6 +903,7 @@ def main() -> int:
     bad_block = feedback_problems(manifest)
     for problem in bad_block:
         report.error("manifest", str(args.manifest), problem)
+    check_manifest(manifest, args.manifest, report)
     rules = None if bad_block else feedback_rules(manifest)
     for problem in problems(issues, rules):
         report.error("known-issues", "known_document_issues.json", problem)

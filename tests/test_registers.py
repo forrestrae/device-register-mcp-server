@@ -16,6 +16,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -27,7 +28,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from document_issues import feedback_rules, load_issues, mark_reported, matches, problems  # noqa: E402
 from validate_registers import (  # noqa: E402
-    Report, apply_known_issues, check_schema, check_structure, reg_label)
+    Report, apply_known_issues, check_manifest, check_schema, check_structure, reg_label, registers_path)
 
 DEVICE_MANIFESTS = sorted(ROOT.glob("devices/*/device.json"))
 SPECIFICATION_MANIFESTS = sorted(ROOT.glob("specifications/*/specification.json"))
@@ -194,11 +195,298 @@ def test_evidence_found_in_pdf(device):
         pytest.skip("no cited PDF in docs/ (TI documents are not in git)")
 
 
+def _from_document(entry):
+    """True unless the entry's sources name no document (a register only in the tool XML)."""
+    sources = entry.get("sources")
+    return sources is None or any(LITERATURE_NUMBER.fullmatch(s) for s in sources)
+
+
 def test_document_recorded(device):
     _, _, data = device
     doc = data.get("document") or {}
     assert doc.get("id") and "revision" in doc, "registers JSON should record its source document"
-    assert all(r.get("source_page") for r in data["registers"]), "every register should have source_page"
+    missing = [reg_label(r) for r in data["registers"] if _from_document(r) and not r.get("source_page")]
+    assert not missing, f"every register from the document should have source_page: {missing}"
+
+
+# ---- manifest sources and the base registers file ------------------------------
+
+BASE_MANIFESTS = [p for p in DEVICE_MANIFESTS if "base_registers_file" in json.loads(p.read_text())]
+TPS_MANIFEST = ROOT / "devices" / "tps25751" / "device.json"
+TPS_SCHEMA = json.loads((TPS_MANIFEST.parent / "TPS25751-register-schema.json").read_text())
+LITERATURE_NUMBER = re.compile(r"[A-Z]{4}[A-Z0-9]+")
+
+
+def test_tps25751_has_a_base_file():
+    assert TPS_MANIFEST in BASE_MANIFESTS
+
+
+@pytest.mark.parametrize("manifest_path", DEVICE_MANIFESTS, ids=_ids(DEVICE_MANIFESTS))
+def test_manifest_is_clean(manifest_path):
+    report = Report()
+    check_manifest(json.loads(manifest_path.read_text()), manifest_path, report)
+    assert not report.findings, "\n".join(f"{f.check} {f.where}: {f.message}" for f in report.findings)
+
+
+@pytest.mark.parametrize("manifest_path", BASE_MANIFESTS, ids=_ids(BASE_MANIFESTS))
+def test_base_registers_file_is_clean(manifest_path):
+    """The base file (the pure TRM extraction) passes the schema, the structural checks,
+    and the known document issues, which name its document."""
+    manifest = json.loads(manifest_path.read_text())
+    data = json.loads((manifest_path.parent / manifest["base_registers_file"]).read_text())
+    report = Report()
+    check_schema(data, manifest_path.parent / manifest["schema_file"], report)
+    check_structure(data, report)
+    issues = load_issues(manifest_path)
+    apply_known_issues(report, data, issues, compared_pdf=False)
+    unexplained = [f for f in report.findings if not f.message.startswith("known document issue")]
+    assert not unexplained, "\n".join(f"{f.severity} [{f.check}] {f.where}: {f.message}" for f in unexplained)
+    doc = data["document"]["id"]
+    assert all(_from_document(r) for r in data["registers"]), "a base file holds only document data"
+    offsets = {r["offset"].upper() for r in data["registers"]}
+    for issue in issues:
+        if issue.get("register") and issue["document"] == doc:
+            assert issue["register"].upper() in offsets, f"{issue['id']}: no register {issue['register']} in the base file"
+    assert any(i["document"] == doc for i in issues), "the known issues should name the base file's document"
+
+
+def test_registers_path_picks_the_base_file_for_a_pdf(tmp_path):
+    manifest = {"registers_file": "merged.json", "base_registers_file": "base.json"}
+    assert registers_path(manifest, tmp_path, None, compares_pdf=True) == tmp_path / "base.json"
+    assert registers_path(manifest, tmp_path, None, compares_pdf=False) == tmp_path / "merged.json"
+    assert registers_path(manifest, tmp_path, tmp_path / "x.json", compares_pdf=True) == tmp_path / "x.json"
+    assert registers_path({"registers_file": "r.json"}, tmp_path, None, compares_pdf=True) == tmp_path / "r.json"
+
+
+def test_tps25751_sources_pin_the_tool_xml():
+    sources = {s["id"]: s for s in json.loads(TPS_MANIFEST.read_text())["sources"]}
+    assert set(sources) == {"SLVUCR8B", "TOOL_XML_0.8"}
+    xml = sources["TOOL_XML_0.8"]
+    assert xml["kind"] == "tool_asset" and xml["hardware_verified"] is False
+    assert xml["sha256"] == "47656b142f429706e3ee8b42b81db701382f12f3929c46e3c4bca64f74529e1d"
+    assert (xml["version"], xml["tool_version"], xml["firmware"]) == ("0.8", "2.0.2", "F809.11.66")
+    assert xml["file"] == "TPS25751x_D_intel_Register_Detail_V0.8.xml" and xml["url"].endswith("/" + xml["file"])
+
+
+def test_fetch_tool_xml_reads_the_sources_list(tmp_path):
+    from fetch_tool_xml import DEFAULT_TOOL_XML, tool_xml_source
+    assert tool_xml_source(TPS_MANIFEST)["sha256"] == DEFAULT_TOOL_XML["sha256"]
+    path = tmp_path / "device.json"
+    path.write_text(json.dumps({"sources": [{"id": "D", "kind": "document"},
+                                            {"id": "T", "kind": "tool_asset", "file": "x.xml", "sha256": "0" * 64}]}))
+    picked = tool_xml_source(path)
+    assert (picked["file"], picked["sha256"], picked["url"]) == ("x.xml", "0" * 64, DEFAULT_TOOL_XML["url"])
+    path.write_text(json.dumps({}))
+    assert tool_xml_source(path) == DEFAULT_TOOL_XML
+
+
+def _manifest_findings(tmp_path, change):
+    manifest = json.loads(TPS_MANIFEST.read_text())
+    change(manifest)
+    for name in (manifest["schema_file"], "tps25751_registers_trm.json"):
+        (tmp_path / name).write_text((TPS_MANIFEST.parent / name).read_text())
+    path = tmp_path / "device.json"
+    report = Report()
+    check_manifest(manifest, path, report)
+    return [f.message for f in report.findings]
+
+
+def _xml_entry(manifest):
+    return next(s for s in manifest["sources"] if s["kind"] == "tool_asset")
+
+
+def _bad_base(tmp_path):
+    def change(manifest):
+        (tmp_path / "bad.json").write_text(json.dumps({"registers": [{"offset": "3h", "name": "M", "width": 8,
+                                                                      "fields": [{"bit_field": "7-0", "name": "M"}]}]}))
+        manifest["base_registers_file"] = "bad.json"
+    return change
+
+
+@pytest.mark.parametrize("change, expected", [
+    (lambda m: m["sources"].append(dict(m["sources"][0])), "source id SLVUCR8B is used twice"),
+    (lambda m: _xml_entry(m).pop("url"), "tool asset has no url"),
+    (lambda m: _xml_entry(m).pop("file"), "tool asset has no file"),
+    (lambda m: _xml_entry(m).pop("version"), "tool asset has no version"),
+    (lambda m: _xml_entry(m).update(sha256="47656B14" + "0" * 56), "sha256 must be 64 lower-case hex digits"),
+    (lambda m: _xml_entry(m).update(general={}), "general belongs to the registers JSON"),
+    (lambda m: _xml_entry(m).update(colour="red"), "Additional properties are not allowed"),
+    (lambda m: m["sources"][0].update(kind="manual"), "is not one of"),
+    (lambda m: m.update(sources={"tool_xml": {}}), "sources must be a list"),
+    (lambda m: m.update(base_registers_file="missing.json"), "base_registers_file missing.json does not exist"),
+])
+def test_manifest_findings(tmp_path, change, expected):
+    found = _manifest_findings(tmp_path, change)
+    assert any(expected in m for m in found), found
+
+
+def test_manifest_base_file_must_be_schema_valid(tmp_path):
+    found = _manifest_findings(tmp_path, _bad_base(tmp_path))
+    assert any("'access_type' is a required property" in m for m in found), found
+    assert any("'reset' is a required property" in m for m in found), found
+
+
+# ---- the extended register schema (merged-file shapes) -------------------------
+
+def _schema_errors(data):
+    import jsonschema
+    return [e.message for e in jsonschema.Draft202012Validator(TPS_SCHEMA).iter_errors(data)]
+
+
+GENERAL = {"Template_Device": "TPS25751x", "Template_Version": "0.8", "Num_Physical_Devices": "4",
+           "Num_Virtual_Devices": "6", "Num_Bits_Device_Addr": "3", "Num_Bin_Table_Elts": "50",
+           "Num_Bin_Rec_Table_Elts": "50", "PortAddress": "[Port1=15;Shared=15]", "Num_Template": "1",
+           "Template_1": "DRP", "Template_2": "DFP", "Template_3": "UFP", "Register_Map_Version": "1"}
+
+
+def _merged():
+    """A small merged file in the shapes later phases write: a TRM+XML register with a
+    sub-field union and a tool control, and an XML-only hidden register without resets."""
+    xml_source = dict(json.loads(TPS_MANIFEST.read_text())["sources"][1], general=dict(GENERAL))
+    return {
+        "document": {"id": "SLVUCR8B", "revision": "B"},
+        "sources": [json.loads(TPS_MANIFEST.read_text())["sources"][0], xml_source],
+        "registers": [
+            {
+                "offset": "47h", "name": "Tx Identity", "width": 8, "reset": "00h",
+                "sources": ["SLVUCR8B", "TOOL_XML_0.8"], "origin": {"name": "SLVUCR8B", "width": "TOOL_XML_0.8"},
+                "exposure": "documented", "visible": False, "record_bytes": 1,
+                "tool": {"name": "txidentity", "display_name": "Tx Identity", "mode": "CONFIG",
+                         "permission": "RW", "port": "Port"},
+                "fields": [{
+                    "bit_field": "7-0", "name": "VDO", "access_type": "R/W", "reset": "0h",
+                    "key": "txidentity_vdo_0_8", "sources": ["SLVUCR8B", "TOOL_XML_0.8"],
+                    "origin": {"values": ["SLVUCR8B", "TOOL_XML_0.8"]}, "exposure": "documented",
+                    "group": ["Product Type VDO 0"], "tool_vars": ["maxpower=1"],
+                    "shown_if": {"text": "[Tx Identity:A:B].Value=[1:]", "resolved": "txidentity_b_0_1=[1:]"},
+                    "tool_dependent_registers": {"offsets": ["32h"], "text": "[Tx Identity]"},
+                    "subfields": [{
+                        "bit_field": "3-0", "name": "UFP part", "key": "txidentity_ufp_0_4",
+                        "sources": ["TOOL_XML_0.8"], "exposure": "tool_hidden", "visible": False,
+                        "control_type": "DropDown", "scale_units": "[a=0x0;b=0x1]", "values": {"0h": "a", "1h": "b"},
+                        "tool_default": "0h", "default_text": "[Port1=0;Port2=0]",
+                        "variant": {"name": "UFP1 VDO", "selector": "txidentity_producttypevdo0sop_104_2_sop",
+                                    "when": ["0h"], "condition": "[UFP VDO1=UFP1 VDO]"},
+                    }],
+                }],
+                "controls": [{
+                    "key": "txidentity_producttypevdo0sop_104_2_sop", "name": "Product Type VDO 0 SOP",
+                    "control_type": "DropDown", "values": {"0h": "UFP VDO1"}, "default": "0h",
+                    "default_text": "[Port1=0;Port2=0]",
+                    "derived_from": [{"value": "0h", "when": [{"field": "txidentity_vdo_0_8", "values": ["1", "1:3", "2:"]}]}],
+                    "default_value": "3h", "sets": {"1h": [{"field": "txidentity_vdo_0_8", "value": "0h"}]},
+                    "selects": {"0h": "UFP1 VDO"}, "exposure": "tool_hidden", "visible": False,
+                    "source_text": {"derived": "x", "update_deriving": [{"value": "[1]", "text": "y"}], "reference": "z"},
+                }],
+            },
+            {
+                "offset": "56h", "name": "Prochot Configuration", "width": 16,
+                "sources": ["TOOL_XML_0.8"], "exposure": "tool_hidden", "visible": False,
+                "tool": {"name": "prochotconfig", "mode": "CONFIG", "permission": "RW", "port": "Shared"},
+                "fields": [
+                    {"bit_field": "7-0", "name": "Prochot Filter", "access_type": "R/W", "key": "prochotconfig_filter_0_8",
+                     "sources": ["TOOL_XML_0.8"], "exposure": "tool_hidden", "control_type": "RadioButton",
+                     "flags": {"1h": "Upon entry into Attached", "2h": "Upon entry into Attached"}, "tool_default": "1h"},
+                    {"bit_field": "15-8", "name": "Limit", "access_type": "R/W", "key": "misccontrol_PDSpecMinorVer_3_4",
+                     "sources": ["TOOL_XML_0.8"], "exposure": "tool_hidden", "control_type": "NumericSpin",
+                     "scale": {"min": 0, "max": 5, "step": 0.01, "unit": "A"}, "tool_locked": True,
+                     "item_to_map": "Dictionaries:GPIOEventDictList", "tool_override": "[Set]",
+                     "tool_checks": [{"if": "a", "message": "Need to Fill", "corrective_action": "", "placeholder": True,
+                                      "source_text": "a"}]},
+                ],
+            },
+        ],
+    }
+
+
+def test_schema_accepts_the_merged_shapes():
+    assert _schema_errors(_merged()) == []
+
+
+def _at(*path):
+    def get(data):
+        for key in path:
+            data = data[key]
+        return data
+    return get
+
+
+R0, R1 = _at("registers", 0), _at("registers", 1)
+F0 = _at("registers", 0, "fields", 0)
+SUB = _at("registers", 0, "fields", 0, "subfields", 0)
+CTRL = _at("registers", 0, "controls", 0)
+XMLSRC = _at("sources", 1)
+
+
+@pytest.mark.parametrize("mutate, expected", [
+    (lambda d: R0(d).pop("reset"), "'reset' is a required property"),
+    (lambda d: F0(d).pop("reset"), "'reset' is a required property"),
+    (lambda d: F0(d).pop("sources"), None),
+    (lambda d: (F0(d).pop("sources"), F0(d).pop("reset")), "'reset' is a required property"),
+    (lambda d: R1(d)["fields"][0].pop("access_type"), "'access_type' is a required property"),
+    (lambda d: F0(d).update(exposure="secret"), "is not one of"),
+    (lambda d: F0(d).update(key="Bad Key"), "does not match"),
+    (lambda d: F0(d).update(variant={}), "Unevaluated properties are not allowed"),
+    (lambda d: F0(d).update(control_type="Slider"), "is not one of"),
+    (lambda d: F0(d).update(origin={"colour": "SLVUCR8B"}), "is not one of"),
+    (lambda d: SUB(d)["variant"].pop("name"), "'name' is a required property"),
+    (lambda d: SUB(d).update(colour=1), "Unevaluated properties are not allowed"),
+    (lambda d: R1(d)["fields"][0].update(flags={"0x1": "a"}), "does not match"),
+    (lambda d: R1(d)["fields"][1].update(scale={"max": 1}), "'min' is a required property"),
+    (lambda d: R1(d)["fields"][1].update(item_to_map="GPIOEventDictList"), "does not match"),
+    (lambda d: R1(d)["tool"].update(port="Port1"), "is not one of"),
+    (lambda d: R0(d).update(record_bytes=0), "less than the minimum"),
+    (lambda d: CTRL(d).pop("source_text"), "'source_text' is a required property"),
+    (lambda d: CTRL(d)["derived_from"][0]["when"][0].update(values=["0x1"]), "does not match"),
+    (lambda d: CTRL(d)["sets"].update({"one": []}), "does not match"),
+    (lambda d: XMLSRC(d)["general"].pop("PortAddress"), "'PortAddress' is a required property"),
+    (lambda d: XMLSRC(d)["general"].update(Extra="1"), "Additional properties are not allowed"),
+    (lambda d: XMLSRC(d).pop("sha256"), "'sha256' is a required property"),
+    (lambda d: d["sources"][0].update(general=dict(GENERAL)), "should not be valid"),
+])
+def test_schema_rejects(mutate, expected):
+    data = _merged()
+    mutate(data)
+    errors = _schema_errors(data)
+    if expected is None:
+        assert errors == [], errors
+    else:
+        assert any(expected in e for e in errors), errors
+
+
+# ---- cautions.json and tool_xml_dictionaries.json schemas ----------------------
+
+def _validator(name):
+    import jsonschema
+    schema = json.loads((TPS_MANIFEST.parent / name).read_text())
+    jsonschema.Draft202012Validator.check_schema(schema)
+    return jsonschema.Draft202012Validator(schema)
+
+
+def test_cautions_schema():
+    v = _validator("cautions.schema.json")
+    note = {"register": "27h", "key": "globalsystemconfig_i2ctimeout_110_1", "risk": "r", "source": "s"}
+    assert v.is_valid([note]) and v.is_valid([])
+    for bad in ({k: x for k, x in note.items() if k != "risk"}, dict(note, register="0x27"), dict(note, extra=1)):
+        assert not v.is_valid([bad]), bad
+
+
+def test_dictionaries_schema():
+    v = _validator("tool_xml_dictionaries.schema.json")
+    doc = {"source": "TOOL_XML_0.8", "source_sha256": "a" * 64,
+           "dictionaries": [{"name": "I2CEvents", "type": "dict", "entries": [["1", "A"], ["1", "B"]]},
+                            {"name": "GPIOEventDictList", "type": "list",
+                             "items": [[["name", "Disable"], ["number", "0"], ["inout", "neither"]]]}],
+           "json_block": {"note": "template from another part", "text": "<item/>"}}
+    assert v.is_valid(doc)
+    for change in (lambda d: d["dictionaries"][0].update(items=[]),
+                   lambda d: d["dictionaries"][1].pop("items"),
+                   lambda d: d["dictionaries"][0]["entries"].append(["only-key"]),
+                   lambda d: d.update(source_sha256="A" * 64),
+                   lambda d: d.pop("json_block")):
+        bad = copy.deepcopy(doc)
+        change(bad)
+        assert not v.is_valid(bad)
 
 
 SERVER_PROBE = r"""

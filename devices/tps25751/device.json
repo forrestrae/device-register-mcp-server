@@ -4,8 +4,13 @@
   "uri_scheme": "tps25751",
   "class_prefix": "TPS25751",
   "registers_file": "tps25751_registers_extracted.json",
+  "base_registers_file": "tps25751_registers_trm.json",
   "schema_file": "TPS25751-register-schema.json",
   "document_url": "https://www.ti.com/lit/pdf/slvucr8",
+  "sources": [
+    {"id": "SLVUCR8B", "kind": "document", "title": "TPS25751 Technical Reference Manual (Rev. B)", "revision": "B", "date": "2026-08", "url": "https://www.ti.com/lit/pdf/slvucr8"},
+    {"id": "TOOL_XML_0.8", "kind": "tool_asset", "title": "TI USBCPD Application Customization Tool register detail XML", "version": "0.8", "file": "TPS25751x_D_intel_Register_Detail_V0.8.xml", "url": "https://dev.ti.com/gallery/view/USBPD/USBCPD_Application_Customization_Tool/ver/2.0.2/src/assets/xml-assets/TPS25751x_D_intel_Register_Detail_V0.8.xml", "sha256": "47656b142f429706e3ee8b42b81db701382f12f3929c46e3c4bca64f74529e1d", "tool": "USBCPD Application Customization Tool", "tool_version": "2.0.2", "firmware": "F809.11.66", "hardware_verified": false}
+  ],
   "feedback": {"channel": "form", "name": "TI Technical Documents: Documentation Feedback", "url": "https://www.ti.com/feedbackform/techdocfeedback", "rules": {"ascii_only": true, "reject_markup": true, "page_max": 50}},
   "i2c_addresses": ["0x20", "0x21", "0x22", "0x23"],
   "i2c_protocol": "The TPS25751 uses a custom I2C protocol where register reads are prefixed with a byte count: (1) send the register address, (2) receive the byte count as the first byte, (3) receive the register data in the remaining bytes."

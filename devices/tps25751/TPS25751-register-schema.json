@@ -18,6 +18,14 @@
       "items": {
         "$ref": "#/$defs/register"
       }
+    },
+    "sources": {
+      "type": "array",
+      "description": "The sources this data was built from (merge rule 5). Each register and field names them by id in its own sources. The document block stays for the TRM.",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/source"
+      }
     }
   },
   "additionalProperties": false,
@@ -43,7 +51,6 @@
         "offset",
         "name",
         "width",
-        "reset",
         "fields"
       ],
       "properties": {
@@ -83,60 +90,63 @@
           "type": "integer",
           "minimum": 1,
           "description": "1-based PDF page where this register's description starts in the source document."
+        },
+        "record_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64,
+          "description": "App config record length in bytes, only where it differs from width / 8 (98h: width 96, record 11)."
+        },
+        "sources": {
+          "$ref": "#/$defs/sourceList"
+        },
+        "origin": {
+          "$ref": "#/$defs/origin"
+        },
+        "exposure": {
+          "$ref": "#/$defs/exposure"
+        },
+        "visible": {
+          "type": "boolean",
+          "description": "XML register Visible."
+        },
+        "tool": {
+          "$ref": "#/$defs/toolRegister"
+        },
+        "controls": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/control"
+          }
         }
       },
-      "additionalProperties": false
-    },
-    "field": {
-      "type": "object",
-      "required": [
-        "bit_field",
-        "name",
-        "access_type",
-        "reset"
-      ],
-      "properties": {
-        "bit_field": {
-          "$ref": "#/$defs/bitRange",
-          "description": "Bit range in format 'high-low'"
-        },
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Field name"
-        },
-        "access_type": {
-          "type": "string",
-          "enum": [
-            "R",
-            "R/W",
-            "W"
-          ],
-          "description": "Access type: Read-only, Write-only, or Read/Write"
-        },
-        "reset": {
-          "$ref": "#/$defs/hexValue",
-          "description": "Field reset value in hexadecimal format with 'h' suffix"
-        },
-        "description": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Field description"
-        },
-        "values": {
-          "type": "object",
-          "description": "Enumerated values and their meanings",
-          "minProperties": 1,
-          "patternProperties": {
-            "^([0-9A-Fa-f]+h|APP |BOOT|PTCH)$": {
-              "type": "string",
-              "minLength": 1
+      "additionalProperties": false,
+      "description": "A register. reset is required unless the register's sources name no document (a register only in the tool XML).",
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "sources"
+            ],
+            "properties": {
+              "sources": {
+                "not": {
+                  "contains": {
+                    "pattern": "^[A-Z]{4}[A-Z0-9]+$"
+                  }
+                }
+              }
             }
           },
-          "additionalProperties": false
+          "then": true,
+          "else": {
+            "required": [
+              "reset"
+            ]
+          }
         }
-      },
-      "additionalProperties": false
+      ]
     },
     "document": {
       "type": "object",
@@ -168,6 +178,807 @@
         }
       },
       "additionalProperties": false
+    },
+    "sourceId": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_.]*$",
+      "description": "Id of an entry of the top-level sources: a literature number for a document (SLVUCR8B), TOOL_XML_<version> for TI's tool XML (TOOL_XML_0.8)."
+    },
+    "sourceList": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/sourceId"
+      },
+      "description": "Ids of the sources that hold this register or field."
+    },
+    "origin": {
+      "type": "object",
+      "description": "Which source each fact comes from (merge rule 5). A list names several sources, for example values merged from the TRM and the XML.",
+      "minProperties": 1,
+      "propertyNames": {
+        "enum": [
+          "name",
+          "layout",
+          "width",
+          "reset",
+          "access",
+          "values",
+          "tool_default",
+          "description"
+        ]
+      },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/sourceId"
+          },
+          {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/$defs/sourceId"
+            }
+          }
+        ]
+      }
+    },
+    "exposure": {
+      "type": "string",
+      "enum": [
+        "documented",
+        "tool",
+        "tool_hidden"
+      ],
+      "description": "documented: in the TRM, even if the tool hides it. tool: only in the tool XML, visible there. tool_hidden: only in the tool XML, and the field or its register is Visible=False there. Every field of a hidden register is tool_hidden."
+    },
+    "fieldKey": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_()\\-]+$",
+      "description": "Unique key within the register: the XML Field_ID (<reg>_<name>_<low>_<len>), or the same pattern built from the XML register name for a field the XML lacks; a repeated id gets _2. The XML writes some ids in mixed case (misccontrol_PDSpecMinorVer_3_4), kept as written."
+    },
+    "valueKey": {
+      "type": "string",
+      "pattern": "^[0-9A-F]+h$",
+      "description": "A raw field value in hex with an 'h' suffix, upper case, no leading zeros (tool_xml.hex_key)."
+    },
+    "fieldValues": {
+      "type": "object",
+      "description": "Enumerated values and their meanings",
+      "minProperties": 1,
+      "patternProperties": {
+        "^([0-9A-Fa-f]+h|APP |BOOT|PTCH)$": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "source": {
+      "type": "object",
+      "description": "One source of the data. The device manifest lists the same entries (with url and file); the tool-XML entry of the registers JSON also carries the XML General block.",
+      "required": [
+        "id",
+        "kind",
+        "title"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/sourceId"
+        },
+        "kind": {
+          "enum": [
+            "document",
+            "tool_asset"
+          ],
+          "description": "document: a manufacturer manual. tool_asset: a file shipped with a manufacturer tool."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^[A-Z]?$",
+          "description": "A document's revision letter."
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A tool asset's own version, e.g. '0.8'."
+        },
+        "date": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}(-\\d{2})?$"
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https://"
+        },
+        "file": {
+          "type": "string",
+          "pattern": "^[^/\\\\]+$",
+          "description": "File name under the device's docs/ (gitignored)."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "tool": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The tool that ships the asset."
+        },
+        "tool_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "firmware": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Firmware version the tool targets."
+        },
+        "hardware_verified": {
+          "type": "boolean",
+          "description": "Whether the asset's content was checked on hardware. False for the tool XML."
+        },
+        "general": {
+          "$ref": "#/$defs/toolXmlGeneral"
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "document"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "revision"
+            ],
+            "properties": {
+              "id": {
+                "pattern": "^[A-Z]{4}[A-Z0-9]+$"
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "general"
+                  ]
+                },
+                {
+                  "required": [
+                    "sha256"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "tool_asset"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "version",
+              "sha256",
+              "hardware_verified"
+            ]
+          }
+        }
+      ]
+    },
+    "toolXmlGeneral": {
+      "type": "object",
+      "description": "The XML General block, verbatim and uninterpreted (Decision 8): its 12 tags plus the Register_Map Version attribute, all as strings.",
+      "required": [
+        "Template_Device",
+        "Template_Version",
+        "Num_Physical_Devices",
+        "Num_Virtual_Devices",
+        "Num_Bits_Device_Addr",
+        "Num_Bin_Table_Elts",
+        "Num_Bin_Rec_Table_Elts",
+        "PortAddress",
+        "Num_Template",
+        "Template_1",
+        "Template_2",
+        "Template_3",
+        "Register_Map_Version"
+      ],
+      "properties": {
+        "Template_Device": {
+          "type": "string"
+        },
+        "Template_Version": {
+          "type": "string"
+        },
+        "Num_Physical_Devices": {
+          "type": "string"
+        },
+        "Num_Virtual_Devices": {
+          "type": "string"
+        },
+        "Num_Bits_Device_Addr": {
+          "type": "string"
+        },
+        "Num_Bin_Table_Elts": {
+          "type": "string"
+        },
+        "Num_Bin_Rec_Table_Elts": {
+          "type": "string"
+        },
+        "PortAddress": {
+          "type": "string"
+        },
+        "Num_Template": {
+          "type": "string"
+        },
+        "Template_1": {
+          "type": "string"
+        },
+        "Template_2": {
+          "type": "string"
+        },
+        "Template_3": {
+          "type": "string"
+        },
+        "Register_Map_Version": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "toolRegister": {
+      "type": "object",
+      "description": "The register as TI's tool XML describes it.",
+      "required": [
+        "name",
+        "mode",
+        "permission",
+        "port"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "XML Register Name, the prefix of its Field_IDs (e.g. globalsystemconfig)."
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "XML Display_Name."
+        },
+        "mode": {
+          "enum": [
+            "CONFIG",
+            "DEBUG"
+          ]
+        },
+        "permission": {
+          "enum": [
+            "RO",
+            "RW"
+          ]
+        },
+        "port": {
+          "enum": [
+            "Port",
+            "Shared"
+          ],
+          "description": "XML Port; relates to the ports byte of an app config record."
+        }
+      },
+      "additionalProperties": false
+    },
+    "controlRef": {
+      "type": "string",
+      "minLength": 1,
+      "description": "A field key of this register. An XML [Register:Group:Field] path the merge could not resolve keeps its text, which the validator reports."
+    },
+    "valueSpec": {
+      "type": "string",
+      "pattern": "^(\\d+|\\d*:\\d*)$",
+      "description": "One value or range from an XML condition, verbatim decimal: '2', '1:3', '1:' (1 and up)."
+    },
+    "control": {
+      "type": "object",
+      "description": "A tool control (XML Virtual_Control=True, Decision 7): no bits of its own. TI's tool reads it from fields (derived_from) and writes fields from it (sets); in a union it selects the layout (selects).",
+      "required": [
+        "key",
+        "name",
+        "exposure",
+        "visible",
+        "source_text"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/fieldKey",
+          "description": "XML Field_ID plus a name slug, unique in the register and distinct from every field key."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "control_type": {
+          "$ref": "#/$defs/controlType"
+        },
+        "scale_units": {
+          "type": "string"
+        },
+        "values": {
+          "$ref": "#/$defs/fieldValues"
+        },
+        "default": {
+          "$ref": "#/$defs/hexValue",
+          "description": "GUI_Default (Port1) as raw hex."
+        },
+        "default_text": {
+          "type": "string",
+          "description": "GUI_Default verbatim."
+        },
+        "derived_from": {
+          "type": "array",
+          "description": "XML Derived, in order: the control takes the first value whose conditions all hold, else default_value.",
+          "items": {
+            "type": "object",
+            "required": [
+              "value",
+              "when"
+            ],
+            "properties": {
+              "value": {
+                "$ref": "#/$defs/valueKey"
+              },
+              "when": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "field",
+                    "values"
+                  ],
+                  "properties": {
+                    "field": {
+                      "$ref": "#/$defs/controlRef"
+                    },
+                    "values": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {
+                        "$ref": "#/$defs/valueSpec"
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "default_value": {
+          "$ref": "#/$defs/valueKey",
+          "description": "The Derived fallback value, when no condition holds."
+        },
+        "sets": {
+          "type": "object",
+          "description": "XML Update_DerivingValues: for each control value, the field values the tool writes.",
+          "propertyNames": {
+            "$ref": "#/$defs/valueKey"
+          },
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "field",
+                "value"
+              ],
+              "properties": {
+                "field": {
+                  "$ref": "#/$defs/controlRef"
+                },
+                "value": {
+                  "$ref": "#/$defs/valueKey"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "selects": {
+          "type": "object",
+          "description": "XML Reference: for each control value, the variant name of the layout the span follows.",
+          "propertyNames": {
+            "$ref": "#/$defs/valueKey"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "exposure": {
+          "$ref": "#/$defs/exposure"
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "group": {
+          "$ref": "#/$defs/groupPath"
+        },
+        "source_text": {
+          "type": "object",
+          "description": "The verbatim XML the control was read from.",
+          "properties": {
+            "derived": {
+              "type": "string"
+            },
+            "update_deriving": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "value",
+                  "text"
+                ],
+                "properties": {
+                  "value": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "reference": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "controlType": {
+      "enum": [
+        "CheckBox",
+        "DropDown",
+        "Numeric",
+        "NumericSpin",
+        "RadioButton",
+        "TextBox"
+      ],
+      "description": "XML Control_Type."
+    },
+    "groupPath": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "The enclosing XML Group names, outermost first (e.g. [\"Source PDO 2\"])."
+    },
+    "variant": {
+      "type": "object",
+      "description": "A union alternative (merge rule 3): this sub-field holds when the selector has one of the when values. condition is the XML Derived or Reference text, recorded verbatim and not evaluated.",
+      "required": [
+        "name",
+        "selector",
+        "when",
+        "condition"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "XML Reference Name, the layout (e.g. 'UFP1 VDO'); a control's selects names it."
+        },
+        "selector": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/controlRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Key of the field or control that selects the layout, or null when none is known."
+        },
+        "when": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/valueKey"
+          },
+          "uniqueItems": true
+        },
+        "condition": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fieldCommon": {
+      "description": "Properties shared by fields and sub-fields. Without sources, a field is a TRM field.",
+      "type": "object",
+      "properties": {
+        "bit_field": {
+          "$ref": "#/$defs/bitRange",
+          "description": "Bit range in format 'high-low'"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Field name"
+        },
+        "access_type": {
+          "type": "string",
+          "enum": [
+            "R",
+            "R/W",
+            "W"
+          ],
+          "description": "Access type: Read-only, Write-only, or Read/Write"
+        },
+        "reset": {
+          "$ref": "#/$defs/hexValue",
+          "description": "Field reset value in hexadecimal format with 'h' suffix"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Field description"
+        },
+        "values": {
+          "$ref": "#/$defs/fieldValues"
+        },
+        "key": {
+          "$ref": "#/$defs/fieldKey"
+        },
+        "sources": {
+          "$ref": "#/$defs/sourceList"
+        },
+        "origin": {
+          "$ref": "#/$defs/origin"
+        },
+        "exposure": {
+          "$ref": "#/$defs/exposure"
+        },
+        "visible": {
+          "type": "boolean",
+          "description": "XML Visible."
+        },
+        "group": {
+          "$ref": "#/$defs/groupPath"
+        },
+        "tool_default": {
+          "$ref": "#/$defs/hexValue",
+          "description": "XML GUI_Default (Port1) as raw hex, by merge rule 4. Separate from the TRM reset."
+        },
+        "default_text": {
+          "type": "string",
+          "description": "XML GUI_Default verbatim."
+        },
+        "control_type": {
+          "$ref": "#/$defs/controlType"
+        },
+        "scale_units": {
+          "type": "string",
+          "description": "XML Scale_Units verbatim."
+        },
+        "item_to_map": {
+          "type": "string",
+          "pattern": "^Dictionaries:.+$",
+          "description": "XML Scale_Units@item_to_map: the dictionary that holds the values."
+        },
+        "scale": {
+          "type": "object",
+          "description": "NumericSpin [min,max,step,unit?] or Numeric [min,max], in the tool's units. The raw encoding is the tool's and is not asserted.",
+          "required": [
+            "min",
+            "max"
+          ],
+          "properties": {
+            "min": {
+              "type": "number"
+            },
+            "max": {
+              "type": "number"
+            },
+            "step": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "unit": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        "flags": {
+          "type": "object",
+          "description": "RadioButton labels keyed by mask value; labels may repeat, masks may not.",
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "#/$defs/valueKey"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "shown_if": {
+          "type": "object",
+          "description": "XML VisibleIf of the field or its group: when the span means anything.",
+          "required": [
+            "text"
+          ],
+          "properties": {
+            "text": {
+              "type": "string",
+              "description": "Verbatim."
+            },
+            "resolved": {
+              "type": "string",
+              "description": "The text with each [Register:Group:Field] path replaced by its field key."
+            }
+          },
+          "additionalProperties": false
+        },
+        "tool_vars": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          },
+          "description": "XML Var of the group (formulas, not evaluated), verbatim."
+        },
+        "tool_checks": {
+          "type": "array",
+          "minItems": 1,
+          "description": "TI tool consistency rules (Alert/Condition).",
+          "items": {
+            "type": "object",
+            "required": [
+              "if",
+              "message",
+              "corrective_action",
+              "placeholder",
+              "source_text"
+            ],
+            "properties": {
+              "if": {
+                "type": "string",
+                "description": "The IF text with paths resolved to field keys where possible."
+              },
+              "message": {
+                "type": "string"
+              },
+              "corrective_action": {
+                "type": "string"
+              },
+              "placeholder": {
+                "type": "boolean",
+                "description": "True when the message is TI's 'Need to Fill' placeholder."
+              },
+              "source_text": {
+                "type": "string",
+                "description": "The IF text verbatim."
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "tool_dependent_registers": {
+          "type": "object",
+          "required": [
+            "offsets",
+            "text"
+          ],
+          "description": "XML Dependent_Reg, meaning unclear; no effect is asserted.",
+          "properties": {
+            "offsets": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/hexValue"
+              },
+              "uniqueItems": true
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "tool_override": {
+          "type": "string",
+          "description": "XML Override_Value verbatim; meaning unclear."
+        },
+        "tool_locked": {
+          "type": "boolean",
+          "description": "XML Lock=TRUE: TI's tool does not let the user edit this field."
+        },
+        "subfields": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/subfield"
+          }
+        }
+      }
+    },
+    "field": {
+      "type": "object",
+      "description": "A top-level field. reset is required unless the field's sources name no document (a field only in the tool XML).",
+      "$ref": "#/$defs/fieldCommon",
+      "required": [
+        "bit_field",
+        "name",
+        "access_type"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "sources"
+            ],
+            "properties": {
+              "sources": {
+                "not": {
+                  "contains": {
+                    "pattern": "^[A-Z]{4}[A-Z0-9]+$"
+                  }
+                }
+              }
+            }
+          },
+          "then": true,
+          "else": {
+            "required": [
+              "reset"
+            ]
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "subfield": {
+      "type": "object",
+      "description": "A field inside a field: an XML field finer than the TRM, or a union alternative (variant). Bit ranges are absolute within the register.",
+      "$ref": "#/$defs/fieldCommon",
+      "required": [
+        "bit_field",
+        "name"
+      ],
+      "properties": {
+        "variant": {
+          "$ref": "#/$defs/variant"
+        }
+      },
+      "unevaluatedProperties": false
     }
   }
 }

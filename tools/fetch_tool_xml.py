@@ -3,8 +3,9 @@
 
 The tool XML (TI's USB-C Application Customization Tool, register detail file) is
 pinned by SHA-256, not by a literature number. The pin comes from the device
-manifest's "sources" block, key "tool_xml", with url, sha256, version, and file.
-When the manifest has no such block, the built-in constants below are used.
+manifest's "sources" list, the entry with "kind": "tool_asset" (id TOOL_XML_0.8),
+with url, sha256, version, and file. When the manifest has no such entry, the
+built-in constants below are used.
 
 The file is kept as devices/<device>/docs/<file> (gitignored; TI files are not
 redistributable), and verified against the pinned SHA-256 whenever it is used.
@@ -38,7 +39,7 @@ from pathlib import Path
 USER_AGENT = "device-register-tools/0.1"
 TIMEOUT = 60
 
-# Built-in pin, used when the manifest has no "sources.tool_xml" entry.
+# Built-in pin, used when the manifest's sources list has no tool_asset entry.
 # The URL was confirmed by HEAD on 2026-11-28 (200, 1,350,008 bytes).
 DEFAULT_TOOL_XML = {
     "url": (
@@ -52,9 +53,15 @@ DEFAULT_TOOL_XML = {
 
 
 def tool_xml_source(manifest_path: Path) -> dict:
-    """The tool XML pin: the manifest's sources.tool_xml when present, else the built-in one."""
+    """The tool XML pin: the manifest's tool-XML source entry when present, else the built-in one.
+
+    The manifest's "sources" is a list of entries with unique ids. The tool-XML entry is
+    the first one with "kind": "tool_asset"; its url, sha256, version, and file override
+    the built-in pin.
+    """
     manifest = json.loads(manifest_path.read_text())
-    source = (manifest.get("sources") or {}).get("tool_xml")
+    sources = manifest.get("sources") or []
+    source = next((s for s in sources if isinstance(s, dict) and s.get("kind") == "tool_asset"), None)
     if not source:
         return dict(DEFAULT_TOOL_XML)
     merged = dict(DEFAULT_TOOL_XML)

@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "tps25751-tool-xml-dictionaries.schema.json",
+  "title": "TPS25751 tool XML dictionaries",
+  "description": "The Dictionaries block and the JSON block of TI's tool XML, verbatim (Decision 9). Entries are ordered [key, value] lists, because I2CEvents repeats keys that a map would drop. The validator checks that source_sha256 equals the manifest's pinned tool XML SHA-256 and that every item_to_map in the registers JSON names a dictionary here.",
+  "type": "object",
+  "required": ["source", "source_sha256", "dictionaries", "json_block"],
+  "properties": {
+    "source": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_.]*$",
+      "description": "Id of the manifest's tool XML source, e.g. 'TOOL_XML_0.8'."
+    },
+    "source_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "SHA-256 of the XML this file was written from."
+    },
+    "dictionaries": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/dictionary"}
+    },
+    "json_block": {
+      "type": "object",
+      "description": "The XML JSON block. Its own text names another part (TPS65994ACEVM); kept verbatim and not interpreted.",
+      "required": ["note", "text"],
+      "properties": {
+        "note": {"type": "string", "minLength": 1, "description": "What the block is, e.g. a project template from another part."},
+        "text": {"type": "string", "description": "The block's content, verbatim XML text."}
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "pair": {
+      "type": "array",
+      "prefixItems": [{"type": "string"}, {"type": "string"}],
+      "minItems": 2,
+      "maxItems": 2,
+      "description": "One dict_item: [key, text], verbatim."
+    },
+    "dictionary": {
+      "type": "object",
+      "required": ["name", "type"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1, "description": "XML Dict Name, e.g. 'GPIOEventDictList'; item_to_map names it as 'Dictionaries:<name>'."},
+        "type": {"enum": ["dict", "list"], "description": "XML Dict type."},
+        "note": {"type": "string", "minLength": 1, "description": "Optional: what the dictionary holds, as far as it is known."},
+        "entries": {
+          "type": "array",
+          "description": "A dict: its dict_item pairs in order, repeated keys kept.",
+          "items": {"$ref": "#/$defs/pair"}
+        },
+        "items": {
+          "type": "array",
+          "description": "A list: one entry per item, each the item's dict_item pairs in order.",
+          "items": {"type": "array", "items": {"$ref": "#/$defs/pair"}}
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {"if": {"properties": {"type": {"const": "dict"}}},
+         "then": {"required": ["entries"], "not": {"required": ["items"]}}},
+        {"if": {"properties": {"type": {"const": "list"}}},
+         "then": {"required": ["items"], "not": {"required": ["entries"]}}}
+      ]
+    }
+  }
+}

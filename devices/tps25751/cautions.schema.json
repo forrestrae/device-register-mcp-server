@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "tps25751-cautions.schema.json",
+  "title": "TPS25751 caution notes",
+  "description": "Hand-written caution notes for fields that only TI's tool XML defines (Decision 5). The server prints each under its field, and in the folded line of a hidden run. The validator checks that each register and key exists in the merged registers JSON and that the field's exposure is tool or tool_hidden.",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": ["register", "key", "risk", "source"],
+    "properties": {
+      "register": {
+        "type": "string",
+        "pattern": "^[0-9A-Fa-f]+h$",
+        "description": "Register offset as in the registers JSON, e.g. '27h'."
+      },
+      "key": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_()\\-]+$",
+        "description": "Field key in that register (a field or sub-field key)."
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Optional: the field's display name, for a reader of this file. The server prints the name from the registers JSON."
+      },
+      "risk": {
+        "type": "string",
+        "minLength": 1,
+        "description": "What can go wrong when the field is changed, in one or two sentences."
+      },
+      "source": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Where the risk comes from: a document page, a hardware observation with its date, or the tool XML field."
+      }
+    },
+    "additionalProperties": false
+  }
+}
