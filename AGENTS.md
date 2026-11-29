@@ -76,8 +76,10 @@ device-register-mcp-server/
   pyproject.toml         # uv project: dependencies; version reported as serverInfo.version
   uv.lock                # pinned dependency versions
   devices/
-    tps25751/  device.json + tps25751_registers_extracted.json + TPS25751-register-schema.json
+    tps25751/  device.json + tps25751_registers_extracted.json (merged: TRM + tool XML)
+               + tps25751_registers_trm.json (TRM base) + TPS25751-register-schema.json
                + spec_refs.json (where its registers carry USB PD objects)
+               + cautions.json + tool_xml_dictionaries.json (+ their schemas)
     bq25798/   device.json + bq25798_registers_extracted.json  + BQ25798-register-schema.json
     <device>/docs/         # source PDFs; gitignored, not redistributable
   specifications/
@@ -89,7 +91,11 @@ device-register-mcp-server/
     usbif_tables.py        # USB-IF specification tables -> data objects (column-aware parser)
     table_numbers.py       # shared table-number pattern and sort key
     spec_refs.py           # spec_refs.json -> specification links in device tool output
-    validate_registers.py  # structural checks; with --pdf or --fetch, field-by-field comparison
+    fetch_tool_xml.py      # place and verify TI's tool register XML (pinned by SHA-256)
+    tool_xml.py            # parser and normalizer for the tool XML
+    merge_tool_xml.py      # TRM base file + tool XML -> merged registers JSON and dictionaries file
+    validate_registers.py  # structural checks; with --pdf or --fetch, field-by-field comparison;
+                           # with --xml or --fetch-xml, comparison with the tool XML
     diff_registers.py      # summarize changes between two registers or data JSON files
     fetch_document.py      # find and download the latest revision via document_url
     document_issues.py     # record errors in the source document; review them; print feedback text for its channel
@@ -110,6 +116,12 @@ Each server exposes the same four tools under its own prefix (`mcp__tps25751-doc
 | `search_register(query)` | Registers whose name, address, or description contains the query. |
 | `explain_bitfield(register, field)` | The fields of one register that match a query, with the closest names when none contains it. |
 | `list_registers()` | The register map in one call: address, name, width, reset, and source page. |
+
+The three lookup tools (`get_register`, `search_register`, `explain_bitfield`) take
+`include_hidden: bool = False` on every server, so the signatures match across servers. On a device whose registers merge TI's tool XML (the TPS25751), fields
+that the tool hides and the TRM does not document fold into one line by default, and
+`include_hidden=true` prints them in full under a caution that they are not verified on
+hardware. On the BQ25798 and USB PD servers the flag is accepted and ignored.
 
 Each tool's full contract, what it matches, what it prints, and what it returns on a
 miss, is its description in `server.py`: `DEVICE_TOOL_DESCRIPTIONS` for a device and
@@ -277,6 +289,32 @@ Registers follow this structure:
 }
 ```
 
+### Merged TPS25751 registers
+
+The TPS25751 registers JSON merges the TRM registers with TI's tool XML v0.8 (see
+Updating Register Data). Its top-level `sources` array lists the TRM (`SLVUCR8B`) and the
+tool XML (`TOOL_XML_0.8`, with `hardware_verified: false`). The tool XML entry carries
+`general`, the verbatim General block. Beyond the keys above, each register and field
+may carry these keys. Absent means the source has no such fact.
+
+- Register: `sources` and `origin` (the source of each fact: `name`, `layout`, `width`,
+  `reset`, `access`, `values`, `tool_default`, `description`); `exposure`; `visible`;
+  `tool` (`name`, `mode`, `permission`, `port`); `record_bytes` (the app config record
+  length, where it differs from width / 8); `controls` (tool controls that carry no bits
+  of their own). `reset` is required only when the TRM is a source.
+- Field: `key` (required, unique, the stable identifier for tools and the write lock);
+  `exposure` (`documented`, `tool`, or `tool_hidden`); `visible`; `tool_default`; `default_text`
+  (the verbatim `GUI_Default`, always stored); `control_type`; `scale_units` (verbatim);
+  `scale` (`min`, `max`, `step`, `unit`); `flags`; `group`; `shown_if`; `tool_checks`;
+  `tool_dependent_registers`; `tool_override`; `tool_locked`; `subfields`. A subfield
+  adds `variant` (`selector`, `when`, `condition`) where a union layout selects it.
+- `tool_default` is set only by the merge rules: a NumericSpin or Numeric value when the
+  division by the step is exact and fits the field, or the integer default of a DropDown,
+  CheckBox, or RadioButton. It is never filled in silently. Generated RESERVED fields
+  have none, and a field whose default is not convertible carries only `default_text`.
+- `exposure` `tool_hidden` marks XML-only data that the server folds by default. Every bit
+  stays in the data so that records tile and decode.
+
 ## Available Resources
 
 In addition to the tools, the server exposes MCP resources queryable by URI.
@@ -363,6 +401,8 @@ The server is fully device-generic. To serve registers for a different chip:
    | `class_prefix` | string | C++ class prefix for code snippets (e.g. `"BQ25798"`) |
    | `registers_file` | string | Path to registers JSON, relative to the manifest |
    | `schema_file` | string | Path to JSON schema for validation, relative to the manifest |
+   | `base_registers_file` | string | Optional. The base registers JSON that the merge starts from (the TPS25751 TRM extraction, `tps25751_registers_trm.json`); `tools/merge_tool_xml.py` writes `registers_file` from it and the tool XML. Validated with `--pdf` against the TRM |
+   | `sources` | array | Optional list of the documents the data comes from: `{id, kind, title, ...}`. `kind` is `document` (a PDF, pinned by `revision` or `date`) or `tool_asset` (TI's tool XML, pinned by `version`, `file`, `url`, and `sha256`). A `tool_asset` entry gives the tool XML that `tools/fetch_tool_xml.py` fetches and verifies, and that `--xml` and `--fetch-xml` compare with |
    | `i2c_addresses` | array | List of I2C addresses as hex strings (e.g. `["0x6B"]`) |
    | `i2c_protocol` | string | Optional one-line I2C access note for the `config/i2c` resource; omit for a neutral "see datasheet" note |
    | `document_url` | string | Optional stable link to the latest source document, such as `https://www.ti.com/lit/pdf/slvucr8`; used by `tools/fetch_document.py` and `validate_registers.py --fetch`, ignored by the server |
@@ -551,6 +591,50 @@ Register names come straight from the document, so a renamed register changes it
 `get_register` key. The TPS25751 revision B manual renamed several registers, for
 example `Interrupt Event for I2C1` to `Interrupt Event for I2Ct_IRQ`.
 
+### Updating the TPS25751 from the tool XML
+
+The TPS25751 registers JSON is generated, not edited. Its base is the TRM extraction
+(`tps25751_registers_trm.json`, the `base_registers_file`). The TRM extraction above
+writes that base file, not `registers_file`. The merged file (`registers_file`) comes from
+the base file and TI's tool XML v0.8, in this order:
+
+1. Verify the tool XML in `devices/tps25751/docs/`. The file is gitignored. Without a
+   local copy, place it with `--from <path>` or let the default mode download it from the
+   pinned URL. Each mode verifies the SHA-256 in the manifest's `tool_asset` source:
+
+   ```bash
+   uv run --group tools tools/fetch_tool_xml.py devices/tps25751/device.json --check
+   ```
+
+   `--check` makes no network request. It exits 1 when the file is missing or its hash
+   differs.
+
+2. Regenerate the merged registers JSON and the tool dictionaries file from the base file:
+
+   ```bash
+   uv run --group tools tools/merge_tool_xml.py devices/tps25751/device.json
+   ```
+
+   The merge is deterministic. It writes `tps25751_registers_extracted.json` and
+   `tool_xml_dictionaries.json` beside the manifest, and prints the registers and fields,
+   the confirmed defaults (fields with both a TRM reset and a `tool_default`, and how many
+   agree), the disagreements, the straddles, and the unresolved paths. `--findings PATH`
+   also writes the disagreements and straddles as Markdown for triage.
+
+3. Confirm that the committed files equal a fresh merge. Nothing is written:
+
+   ```bash
+   uv run --group tools tools/merge_tool_xml.py devices/tps25751/device.json --check
+   ```
+
+   It exits 1 and prints a diff when the committed files differ from the merge.
+
+4. Run the validator with `--xml` (or `--fetch-xml`), as described in the next section.
+
+Disagreements and straddles are triaged before a commit. A disagreement is an issue for
+TI or a merge rule to resolve, not something the merge overrides. Do not hand-edit the
+merged file, because `--check` will fail on the next run.
+
 ### Validating register data
 
 `tools/validate_registers.py` checks a device's registers JSON against its source PDF.
@@ -570,6 +654,20 @@ The validator reads the PDF text layer with pdfplumber, so the reference is exac
 born-digital TI documents and needs no OCR or LLM. It parses TI's per-register template:
 the `<Name> Register (Offset = ...) [Reset = ...]` heading, the Bit / Field / Type /
 Reset / [Notes] / Description table, and the register summary table.
+
+For the TPS25751, `--pdf` and `--fetch` compare the base file (`base_registers_file`), the
+TRM extraction, because the TRM is the PDF. The merged file is checked against the base
+and the tool XML instead:
+
+```bash
+uv run --group tools tools/validate_registers.py devices/tps25751/device.json --fetch-xml
+```
+
+`--xml PATH` uses a local copy and `--fetch-xml` uses the copy in `docs/`, downloading the
+pinned file if it is missing. The comparison reports one finding per register and kind,
+check `tool-xml`. It also checks that the committed registers JSON equals `merge(base, XML)`.
+A finding is explained by a `known_document_issues.json` entry with the tool XML's id
+(`TOOL_XML_0.8`), check `tool-xml`, the register, and the kind (see Known document issues).
 
 For a specification manifest with `"document_format": "usbif"`, `--pdf` extracts the
 manifest's `tables` through `tools/usbif_tables.py` instead and compares every object's
@@ -637,6 +735,12 @@ device records them in `devices/<device>/known_document_issues.json`. The valida
 the tests report a finding that matches an open or reported issue as a warning rather
 than an error, which keeps the offline check meaningful without the PDF. A recorded
 issue that no longer reproduces is flagged so it can be marked `fixed`.
+
+The 28 TPS25751 issues with document `TOOL_XML_0.8` and check `tool-xml` record where
+TI's tool XML v0.8 and the TRM disagree, by register and kind (`TOOL_XML_KINDS` in
+`tools/document_issues.py` lists the kinds). `validate_registers.py --xml` reports the
+findings they explain as warnings. Without a matching issue, a `tool-xml` finding is an error. The tool XML has no
+feedback channel, so `feedback` and `review` skip these issues and say so.
 
 For a specification, an issue names its object by table number in the `register` key
 (for example `"6.59"`), and the file sits at `specifications/<spec>/known_document_issues.json`.
@@ -708,6 +812,22 @@ written. A reported issue drops out of `review` and `feedback` by default but st
 explains validator findings, because the JSON still copies the document's error. When
 a later revision corrects it, the validator flags the issue as no longer reproducing;
 then set `status` to `fixed`.
+
+### Unconfirmed readings from the tool XML
+
+Two readings of the tool XML's General block are unconfirmed. The server and the tests
+do not depend on either.
+
+- Ports byte. Every app config record of the board image carries the ports byte 0x0F,
+  matching the XML `PortAddress` `[Port1=15;Shared=15]`. The likely reading is that it
+  selects which configuration sets a record applies to. It is not the I2C target
+  address, which ADCINx strapping selects at boot. The multi-device fields
+  (`Num_Physical_Devices`, `Num_Virtual_Devices`, `Num_Bits_Device_Addr`) have no
+  effect on a single device with its own EEPROM. The tools keep the ports byte unchanged.
+- Bin-table capacity. `Num_Bin_Table_Elts` and `Num_Bin_Rec_Table_Elts` are both 50 in
+  the General block, and they are the likely capacity for bin-table entries and binary
+  records. The board image's register 62h counts 42 common I2C events, which fits under
+  50. No check enforces this limit.
 
 ### Tests
 

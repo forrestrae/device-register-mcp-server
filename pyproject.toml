@@ -1,6 +1,6 @@
 [project]
 name = "device-register-mcp-server"
-version = "0.1.0"  # also reported as serverInfo.version in the MCP handshake
+version = "0.2.0"  # also reported as serverInfo.version in the MCP handshake
 description = "Device-generic MCP server for hardware register documentation"
 readme = "README.md"
 license = "Apache-2.0"
